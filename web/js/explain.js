@@ -16,7 +16,7 @@ const SIDE = red => (red ? "Đỏ" : "Đen");
 
 // bump when the explanation output changes: saved explanations are keyed by it, so results written by an
 // older (browser-cached) copy of this file are never shown by a newer one
-export const EXPLAIN_VERSION = 9;
+export const EXPLAIN_VERSION = 10;
 
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
@@ -601,7 +601,10 @@ function renderVerdict(r, v, me, opp) {
   s += ".";
   const m = v.missed;
   if (m) s += ` Lẽ ra ${me} nên ăn ${m.label} bằng ${v.best_vn}` + (m.hanging ? ` (${m.piece} đang bị treo).` : ".");
-  else if (v.missed_line) s += ` Lẽ ra ${me} nên đi ${v.best_vn}: sau ${v.missed_line.vn.join(" ")}, ${v.missed_line.text}.`;
+  else if (v.missed_line) {
+    const ml = v.missed_line.vn, mv = ml.length && tokText(ml[0]) === tokText(v.best_vn) ? ml.slice(1) : ml;  // don't name it twice
+    s += ` Lẽ ra ${me} nên đi ${v.best_vn}, tiếp theo ${mv.join(" ")}: ${v.missed_line.text}.`;
+  }
   else s += ` Nước tốt hơn là ${v.best_vn}.`;
   paras.push(s);
 
