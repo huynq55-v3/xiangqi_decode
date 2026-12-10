@@ -535,7 +535,7 @@ async function startPractice() {
     const ply0 = 12 + Math.floor(Math.random() * (g.moves.length - 16));
     const fen = g.fens[ply0], b = new Board(fen);
     if (!b.legalMoves().length) continue;
-    prac = { key, ply: ply0, fen, red: b.red, meta: g.meta, master: g.moves[ply0], masterVn: g.vn[ply0], sel: null, user: null, res: null, lines: [], ex: null };
+    prac = { key, ply: ply0, fen, red: b.red, meta: g.meta, master: g.moves[ply0], masterVn: g.vn[ply0], prev: g.moves[ply0 - 1], prevVn: g.vn[ply0 - 1], sel: null, user: null, res: null, lines: [], ex: null };
     vari = null; flipped = !b.red; top3On = false;
     $("gameTitle").textContent = "Luyện tập: tìm nước tốt nhất";
     render();
@@ -600,7 +600,7 @@ const sqNameOf = q => String.fromCharCode(97 + q % 9) + (9 - Math.floor(q / 9));
 function renderPractice() {
   const P = prac, side = P.red ? "Đỏ" : "Đen";
   renderVar();
-  let fen = P.fen, last = null, arrows = [], extra = "";
+  let fen = P.fen, last = P.prev, arrows = [], extra = "";
   if (vari) {
     fen = playMoves(vari.fen, vari.moves.slice(0, vari.idx)); last = vari.idx ? vari.moves[vari.idx - 1] : null;
   } else if (P.user) {
@@ -621,7 +621,8 @@ function renderPractice() {
   $("board").classList.toggle("pickable", !P.user && !vari);
 
   const t = tally(), m = P.meta;
-  let h = `<div class="prac"><div class="task">${side} đi. Bạn chọn nước nào?</div>
+  const prevChip = `<span class="mvlink ${P.red ? "mv-b" : "mv-r"}" style="cursor:default">${esc(P.prevVn)}</span>`;
+  let h = `<div class="prac"><div class="task">${P.red ? "Đen" : "Đỏ"} vừa đi ${prevChip}. ${side} đi, bạn chọn nước nào?</div>
     <div class="sub">Thế cờ lấy từ ván ${esc(m.red)} – ${esc(m.black)}${m.date ? " (" + esc(m.date.slice(0, 4)) + ")" : ""}, sau nước ${P.ply}. Bấm vào quân rồi bấm ô muốn đi.</div>`;
   const r = P.res;
   if (r && r.pending) h += `<p class="hint">Pikafish đang chấm nước ${esc(vnLine(P.fen, [P.user], 1)[0])}…</p>`;
