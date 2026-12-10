@@ -30,6 +30,9 @@
   --shadow: 0 1px 2px rgba(60, 30, 10, .08), 0 6px 24px rgba(60, 30, 10, .08);
   --c-brilliant: #1fa3a0;
   --c-best: #6fa83a;
+  --up: #1f9d55;          /* top-3 arrows: the mover stands better after this move */
+  --down: #d23a2f;        /* ... the mover stands worse */
+  --reply: #3d5a80;       /* the opponent's best answer */
   --c-excellent: #8a5cd6;
   --c-good: #4b8fd8;
   --c-inaccuracy: #e2b130;
@@ -87,6 +90,16 @@ main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); ga
 .board svg { width: 100%; height: auto; display: block; border-radius: 14px; box-shadow: var(--shadow); }
 .controls { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; align-items: center; }
 .controls .btn { min-width: 44px; }
+.btn[aria-pressed="true"] { background: var(--lacquer); border-color: var(--lacquer); color: #fff; }
+.top3 { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.top3 .hint { text-align: center; }
+.t3row { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; text-align: left; width: 100%;
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+.t3row:hover { border-color: var(--lacquer); }
+.t3row .idx { width: 20px; height: 20px; border-radius: 50%; color: #fff; font: 700 11px/20px var(--font-num); text-align: center; }
+.t3row .t3mv { font-family: var(--font-num); font-weight: 700; }
+.t3row .rep { color: var(--muted); font-family: var(--font-num); }
+.t3row .sc { font: 700 13px var(--font-num); }
 .toggle { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
 
 /* analysis column */
@@ -190,7 +203,9 @@ main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); ga
       <button class="btn" id="bLast" type="button" aria-label="Về cuối">⏭</button>
       <button class="btn" id="bFlip" type="button">Lật bàn</button>
       <label class="toggle"><input type="checkbox" id="showEngine" checked> Gợi ý của máy</label>
+      <button class="btn" id="bTop3" type="button" aria-pressed="false" title="3 nước tốt nhất của bên đang đi và nước đáp của bên kia">Top 3 nước</button>
     </div>
+    <div class="top3" id="top3" hidden></div>
   </section>
 
   <section class="card review">
@@ -235,7 +250,7 @@ main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); ga
 <script type="module">
 import { Engine, browserTransport } from "./js/engine.js";
 import { Board } from "./js/board.js";
-import { positionSummary, classify, round } from "./js/analysis.js";
+import { positionSummary, classify, round, vnLine, expected } from "./js/analysis.js";
 import { Explainer } from "./js/explain.js";
 import { search, getGame, importGame } from "./js/db.js";
 import { kv } from "./js/store.js";
@@ -275,6 +290,9 @@ function boardSvg(fen, lastMove, cls, arrows) {
   let g = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bàn cờ">
   <defs><linearGradient id="wood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--wood-1)"/><stop offset="1" stop-color="var(--wood-2)"/></linearGradient>
   <marker id="ah-best" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--c-best)"/></marker>
+  <marker id="ah-up" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--up)"/></marker>
+  <marker id="ah-down" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3" markerHeight="3" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--down)"/></marker>
+  <marker id="ah-reply" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.4" markerHeight="3.4" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--reply)"/></marker>
   <marker id="ah-good" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--c-good)"/></marker>
   <radialGradient id="pr" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#e0574c"/><stop offset="1" stop-color="var(--piece-red)"/></radialGradient>
   <radialGradient id="pb" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#4a423c"/><stop offset="1" stop-color="var(--piece-black)"/></radialGradient></defs>
@@ -312,10 +330,20 @@ function boardSvg(fen, lastMove, cls, arrows) {
       <circle cx="${x}" cy="${y}" r="19" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.2"/>
       <text x="${x}" y="${y + 1}" text-anchor="middle" dominant-baseline="central" font-family="var(--font-piece)" font-weight="700" font-size="24" fill="#fff">${PIECE_CH[p]}</text></g>`;
   }
+  const labels = [];
   for (const a of arrows) {
     const [x1, y1] = xy(sqOf(a.move.slice(0, 2))), [x2, y2] = xy(sqOf(a.move.slice(2, 4)));
-    const d = Math.hypot(x2 - x1, y2 - y1) || 1, k = (d - 16) / d;
-    g += `<line x1="${x1}" y1="${y1}" x2="${x1 + (x2 - x1) * k}" y2="${y1 + (y2 - y1) * k}" stroke="${a.color}" stroke-width="9" stroke-linecap="round" opacity=".72" marker-end="url(#ah-${a.kind})"/>`;
+    const d = Math.hypot(x2 - x1, y2 - y1) || 1, k = (d - 16) / d, w = a.width || 9;
+    g += `<line x1="${x1}" y1="${y1}" x2="${x1 + (x2 - x1) * k}" y2="${y1 + (y2 - y1) * k}" stroke="${a.color}" stroke-width="${w}" stroke-linecap="round" opacity="${a.opacity || .72}"${a.dash ? ` stroke-dasharray="${a.dash}"` : ""} marker-end="url(#ah-${a.kind})"/>`;
+    if (a.label) {  // a pill beside the arrow, a little before its head
+      const t = Math.max(0.35, (d - 46) / d), nx = -(y2 - y1) / d, ny = (x2 - x1) / d;
+      labels.push({ x: x1 + (x2 - x1) * t + nx * 14, y: y1 + (y2 - y1) * t + ny * 14, text: a.label, color: a.color });
+    }
+  }
+  for (const l of labels) {  // drawn last so arrows never cover a number
+    const wpx = 9 + l.text.length * 7.4;
+    g += `<g><rect x="${l.x - wpx / 2}" y="${l.y - 10}" width="${wpx}" height="20" rx="10" fill="${l.color}" stroke="#fff" stroke-width="1.5"/>
+      <text x="${l.x}" y="${l.y + 0.5}" text-anchor="middle" dominant-baseline="central" font-family="var(--font-num)" font-weight="700" font-size="12" fill="#fff">${l.text}</text></g>`;
   }
   if (lastMove && cls) {
     const [x, y] = xy(sqOf(lastMove.slice(2, 4)));
@@ -384,6 +412,64 @@ function renderVar() {
 }
 function stepVar(i) { if (!vari) return; vari.idx = Math.max(0, Math.min(vari.moves.length, i)); render(); }
 
+/* ------------------------------------------------------------ top 3 moves of the position on the board */
+let top3On = false;
+const top3Cache = new Map();  // fen -> {lines} | {pending} | {error}
+const fullFen = f => (f.trim().split(/\s+/).length < 3 ? f.trim() + " - - 0 1" : f);
+const fmtScore = l => l.mate != null ? (l.mate > 0 ? "M" + l.mate : "−M" + -l.mate)
+  : (l.cp >= 0 ? "+" : "−") + (Math.abs(l.cp) / 100).toFixed(1);
+const goodFor = l => (l.mate != null ? l.mate > 0 : l.cp >= 0);
+const CIRCLED = ["①", "②", "③"];
+function top3Get(fen) {
+  fen = fullFen(fen);
+  const hit = top3Cache.get(fen);
+  if (hit) return hit;
+  if (!new Board(fen).legalMoves().length) { const r = { lines: [] }; top3Cache.set(fen, r); return r; }
+  const rec = { pending: true };
+  top3Cache.set(fen, rec);
+  (async () => {
+    try {
+      await engineReady();
+      rec.lines = await engine.analyse(fen, Math.max(12, +$("depth").value), 3, { priority: true, threads: analysisThreads });
+    } catch (e) { rec.error = e.message; }
+    rec.pending = false;
+    if (top3On) render();
+  })();
+  return rec;
+}
+function top3Arrows(fen) {
+  const r = top3Get(fen), out = [];
+  (r.lines || []).forEach((l, i) => {
+    const c = goodFor(l) ? "var(--up)" : "var(--down)";
+    out.push({ move: l.move, color: c, kind: goodFor(l) ? "up" : "down", width: i ? 7 : 9, opacity: i ? .62 : .8, label: `${CIRCLED[i]} ${fmtScore(l)}` });
+    if (l.pv[1]) out.push({ move: l.pv[1], color: "var(--reply)", kind: "reply", width: 5, dash: "2 9", opacity: .85, label: CIRCLED[i] });
+  });
+  return out;
+}
+function renderTop3(fen) {
+  const box = $("top3");
+  box.hidden = !top3On;
+  if (!top3On) return;
+  const r = top3Get(fen), side = new Board(fullFen(fen)).red ? "Đỏ" : "Đen";
+  if (r.pending) { box.innerHTML = `<p class="hint">Pikafish đang tìm 3 nước tốt nhất cho ${side}…</p>`; return; }
+  if (r.error) { box.innerHTML = `<p class="err">${esc(r.error)}</p>`; return; }
+  if (!r.lines.length) { box.innerHTML = `<p class="hint">Hết nước đi.</p>`; return; }
+  box.innerHTML = `<p class="hint">3 nước tốt nhất cho ${side} (mũi tên liền) và nước đáp tốt nhất của bên kia (nét đứt). Số = điểm cho ${side} sau nước đó (1.0 ≈ một con Tốt). Bấm để xem cả biến.</p>` +
+    r.lines.map((l, i) => {
+      const vn = vnLine(fullFen(fen), l.pv, 2), c = goodFor(l) ? "var(--up)" : "var(--down)";
+      return `<button class="t3row" type="button" data-t3="${i}"><span class="idx" style="background:${c}">${i + 1}</span>
+        <span><span class="t3mv">${esc(vn[0] || l.move)}</span>${vn[1] ? ` <span class="rep">→ ${esc(vn[1])}</span>` : ""}</span>
+        <span class="sc" style="color:${c}">${fmtScore(l)} · ${Math.round(expected(l) * 100)}%</span></button>`;
+    }).join("");
+}
+function top3Open(i) {
+  const fen = fullFen(vari ? playMoves(vari.fen, vari.moves.slice(0, vari.idx)) : game.fens[ply]);
+  const l = (top3Cache.get(fen) || {}).lines?.[i];
+  if (!l) return;
+  vari = { fen, moves: l.pv, idx: 1, vn: vnLine(fen, l.pv, l.pv.length), src: "top3", l: i };
+  render();
+}
+
 /* ------------------------------------------------------------ render */
 function render() {
   if (!game) return;
@@ -392,8 +478,10 @@ function render() {
   renderVar();
   if (vari) {
     const { fen, moves, idx } = vari;
-    const next = idx < moves.length ? [{ move: moves[idx], color: "var(--c-good)", kind: "good" }] : [];
-    $("board").innerHTML = resolveVars(boardSvg(playMoves(fen, moves.slice(0, idx)), idx ? moves[idx - 1] : null, null, next));
+    const vfen = playMoves(fen, moves.slice(0, idx));
+    const next = top3On ? top3Arrows(vfen) : idx < moves.length ? [{ move: moves[idx], color: "var(--c-good)", kind: "good" }] : [];
+    $("board").innerHTML = resolveVars(boardSvg(vfen, idx ? moves[idx - 1] : null, null, next));
+    renderTop3(vfen);
     renderGraph(); renderPlayers(); renderDetail(); renderMoves();
     return;
   }
@@ -403,7 +491,8 @@ function render() {
   if (mc && !["best", "brilliant"].includes(mc.cls)) arrows.push({ move: mc.best, color: "var(--c-best)", kind: "best" });
   const p = pos(ply);
   if ($("showEngine").checked && p && p.lines && p.lines[0] && ply < N) arrows.push({ move: p.lines[0].move, color: "var(--c-good)", kind: "good" });
-  $("board").innerHTML = resolveVars(boardSvg(game.fens[ply], last, mc && mc.cls, arrows));
+  $("board").innerHTML = resolveVars(boardSvg(game.fens[ply], last, mc && mc.cls, top3On ? top3Arrows(game.fens[ply]) : arrows));
+  renderTop3(game.fens[ply]);
 
   // eval bar (red share from the bottom when Red is at the bottom)
   const re = p ? p.red_e : 0.5;
@@ -666,6 +755,8 @@ $("bNext").onclick = () => { vari = null; ply++; render(); };
 $("bLast").onclick = () => { vari = null; ply = game ? game.moves.length : 0; render(); };
 $("bFlip").onclick = () => { flipped = !flipped; render(); };
 $("showEngine").onchange = render;
+$("bTop3").onclick = () => { top3On = !top3On; $("bTop3").setAttribute("aria-pressed", top3On); render(); };
+$("top3").onclick = e => { const b = e.target.closest("[data-t3]"); if (b) top3Open(+b.dataset.t3); };
 $("depth").onchange = () => { an = null; render(); renderStatus(); analyse(); };
 $("detail").onclick = e => {
   if (e.target.id === "explainBtn") return explainMove();
