@@ -583,7 +583,7 @@ async function scorePractice(move) {
 async function explainPractice() {
   const P = prac;
   P.ex = { loading: true }; render();
-  try { P.ex = await treeFor(P.fen, P.user, Math.max(12, +$("depth").value), P.master); }
+  try { P.ex = await treeFor(P.fen, P.user, P.master, ex => { P.ex = ex; if (prac === P) render(); }); }
   catch (e) { P.ex = { error: "Không tính được: " + e.message }; }
   if (prac === P) render();
 }
@@ -790,6 +790,7 @@ function treeHtml(ex) {
       <div class="phd" style="grid-column:3">Nước 3</div><div class="phd" style="grid-column:4">Nước 4</div>${h}</div></div>`;
   };
   return `<p class="hint">Mỗi nút tách 2 nước tốt nhất của máy. Điểm theo phía Đỏ (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm một nước để xem cả biến đến đó.</p>` +
+    (ex.pending ? `<p class="hint">Pikafish đang tính tiếp các cột sau…</p>` : "") +
     pyramid(ex.master ? "Nước của bạn" : "Nước đã đi", ex.playedTree) + (ex.bestTree ? pyramid("Máy đi", ex.bestTree) : `<p class="hint">Máy cũng chọn nước này.</p>`) +
     (!ex.master ? "" : ex.masterTree ? pyramid("Kỳ thủ đã đi", ex.masterTree)
       : `<p class="hint">Kỳ thủ cũng đi ${ex.master === ex.played ? "đúng nước của bạn" : "đúng nước máy chọn"}.</p>`);
@@ -805,20 +806,24 @@ function explainHtml(ex) {
     `<details><summary>Các sự kiện trên bàn cờ ở cuối diễn biến chính</summary><ul>${preds || "<li>Không có gì đặc biệt</li>"}</ul></details>`;
 }
 async function explainMove() {
-  const k = explainKey(), g = game, i = ply - 1, d = Math.max(12, +$("depth").value);
+  const k = explainKey(), g = game, i = ply - 1;
   explainCache[k] = { loading: true }; renderDetail();
-  try { explainCache[k] = await treeFor(g.fens[i], g.moves[i], d); }
+  try { explainCache[k] = await treeFor(g.fens[i], g.moves[i], null, ex => { explainCache[k] = ex; if (game && explainKey() === k) renderDetail(); }); }
   catch (e) { explainCache[k] = { error: "Không tính được: " + e.message }; }
   if (game && explainKey() === k) renderDetail();
 }
-const TREE_VERSION = 3;
-async function treeFor(fen, move, d, master = null) {
-  const ck = `tree${TREE_VERSION}:${fen}|${move}|${d}|${master || ""}`;
+const TREE_VERSION = 4, TREE_DEPTH = 12;  // each node only needs its two best moves: depth 12 is plenty and fast
+async function treeFor(fen, move, master, onUpdate) {
+  const ck = `tree${TREE_VERSION}:${fen}|${move}|${TREE_DEPTH}|${master || ""}`;
   let res = await kv.get(ck);
-  if (!res) {
-    await engineReady();
-    res = await moveTree(engine, fen, move, d, { priority: true, threads: analysisThreads }, master);
+  if (res) return res;
+  await engineReady();
+  const paused = current; current = null;  // the game analysis waits: the tree gets the whole engine
+  try {
+    res = await moveTree(engine, fen, move, TREE_DEPTH, { priority: true, threads: analysisThreads }, master, onUpdate);
     kv.set(ck, res);
+  } finally {
+    if (paused && game && !prac && `${game.key}|${+$("depth").value}` === paused) analyse();
   }
   return res;
 }
