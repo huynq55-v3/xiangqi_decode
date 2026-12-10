@@ -259,6 +259,9 @@ export class Explainer {
       if (b.sq[t]) score += 1 + VALUE[up(b.sq[t])];
       const a = fenOf(b, f, t);
       if (a.inCheck(a.red)) score += 3;
+      // a capture or check that just loses the piece (rook takes advisor, gets taken) tempts nobody
+      const gain = b.sq[t] ? VALUE[up(b.sq[t])] : 0;
+      if (score && hangingValue(a, t) - gain >= 2) continue;
       if (score) cands.push([score, m]);
     }
     const shallow = await this.e.analyse(fen, 6, 4, { priority: true, threads: 1 });

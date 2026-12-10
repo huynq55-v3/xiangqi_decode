@@ -2,7 +2,8 @@
 // Port of wisdom/analyzer/analysis.py.
 import { Board, START_FEN, sqName, uciToFt, isRed } from "./board.js";
 
-export const round = (x, n) => { const k = 10 ** n; return Math.round(x * k) / k; };
+// like python round(x, n): rounds the exact binary value (toFixed does the same)
+export const round = (x, n) => Number(x.toFixed(n));
 
 // ---------------------------------------------------------------- notation
 const VN_LETTER = { K: "Tg", A: "S", B: "T", N: "M", R: "X", C: "P", P: "B" };
