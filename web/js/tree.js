@@ -1,9 +1,9 @@
-// Move pyramid: a binary tree lying on its side. Column 1 = the first move (the one played, or the engine's),
-// then at every node the engine's two best moves (MultiPV 2), down to 4 plies: 1, 2, 4, 8 moves per column.
+// Main lines, no branching: the move played (and the engine's move, and in practice the master's move),
+// each followed by the engine's best continuation, PLIES moves in all.
 import { Board, uciToFt } from "./board.js";
 import { vnLine } from "./analysis.js";
 
-export const PLIES = 4;
+export const PLIES = 8;
 
 const after = (fen, m) => { const b = new Board(fen), [f, t] = uciToFt(m); b.push(f, t); return b.fen(); };
 // score from Red's side: + = Red better (cp in hundredths of a pawn, or mate in n)
@@ -12,38 +12,36 @@ const redScore = (fen, l) => {
   return l.mate != null ? { mate: s * l.mate } : { cp: s * l.cp };
 };
 
-// Built level by level across all pyramids, so column 1-2 of every pyramid shows up first (onUpdate(res)
-// after every engine call; res.pending until the end).
 export async function moveTree(engine, fen, played, depth, opt = {}, master = null, onUpdate = () => {}) {
-  const lines = [];  // clickable paths from the start position: {fen, moves, vn}
-  const reg = moves => { lines.push({ fen, moves, vn: vnLine(fen, moves, moves.length) }); return lines.length - 1; };
-  const top2 = async f => (new Board(f).legalMoves().length ? (await engine.analyse(f, depth, 2, opt)).slice(0, 2) : []);
-  // node = {lid, score (position after its move, Red's side), children}; _f/_m are dropped at the end
-  const mk = (f, path, move, score) => { const moves = [...path, move]; return { lid: reg(moves), score, children: [], _m: moves, _f: after(f, move) }; };
+  const lines = [];  // clickable lines: {fen, moves, vn}
+  const top = async f => (new Board(f).legalMoves().length ? (await engine.analyse(f, depth, 1, opt))[0] || null : null);
+  // first move, then the engine's PV; a short PV is extended from where it stops.
+  // known = the root search when `first` is its best move (its PV already starts with `first`)
+  async function line(first, known) {
+    const moves = [first];
+    let f = after(fen, first), score = null, l = known, pv = known ? known.pv.slice(1) : null;
+    if (!l) { l = await top(f); if (l) { score = redScore(f, l); pv = l.pv; } }
+    while (l && pv) {
+      for (const m of pv) { if (moves.length >= PLIES) break; moves.push(m); f = after(f, m); }
+      if (moves.length >= PLIES || !pv.length) break;
+      l = await top(f);
+      pv = l ? l.pv : null;
+    }
+    lines.push({ fen, moves, vn: vnLine(fen, moves, moves.length) });
+    return { lid: lines.length - 1, score };
+  }
 
-  const root = await top2(fen);
-  const best = root.length ? root[0].move : null;
-  const res = { tree: true, pyramid: true, fen, played, best, lines, pending: true };
-  const scoreOf = m => { const i = root.findIndex(l => l.move === m); return i >= 0 ? redScore(fen, root[i]) : null; };
-  res.playedTree = mk(fen, [], played, scoreOf(played));
-  if (best && best !== played) res.bestTree = mk(fen, [], best, scoreOf(best));
+  const root = await top(fen);
+  const best = root ? root.move : null;
+  const res = { tree: true, mainlines: true, fen, played, best, lines, pending: true };
+  if (best === played) res.playedLine = { ...(await line(played, root)), score: redScore(fen, root) };
+  else res.playedLine = await line(played, null);
+  onUpdate(res);
+  if (best && best !== played) { res.bestLine = { ...(await line(best, root)), score: redScore(fen, root) }; onUpdate(res); }
   if (master) {
     res.master = master;
-    if (master !== played && master !== best) res.masterTree = mk(fen, [], master, scoreOf(master));
+    if (master !== played && master !== best) res.masterLine = await line(master, null);
   }
-  onUpdate(res);
-  let frontier = [res.playedTree, res.bestTree, res.masterTree].filter(Boolean);
-  for (let level = 1; level < PLIES; level++) {
-    const next = [];
-    for (const n of frontier) {
-      for (const l of await top2(n._f)) { const c = mk(n._f, n._m, l.move, redScore(n._f, l)); n.children.push(c); next.push(c); }
-      if (!n.score && n.children.length) n.score = n.children[0].score;
-      onUpdate(res);
-    }
-    frontier = next;
-  }
-  const strip = n => { if (!n) return; delete n._m; delete n._f; n.children.forEach(strip); };
-  [res.playedTree, res.bestTree, res.masterTree].forEach(strip);
   res.pending = false;
   return res;
 }

@@ -116,12 +116,11 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
 @media (max-width: 1240px) { body.practicing main { grid-template-columns: minmax(0, 580px) minmax(0, 1fr); } }
 @media (max-width: 1000px) { body.practicing main { grid-template-columns: minmax(0, 1fr); } }
 .board.pickable svg { cursor: pointer; }
-.pyr { border-top: 1px dashed var(--line); padding: 8px 0; }
-.pttl { font-weight: 700; margin-bottom: 4px; }
-.pgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: auto repeat(8, auto); column-gap: 6px; row-gap: 3px; }
-.pgrid .phd { grid-row: 1; color: var(--muted); font-size: 11.5px; }
-.pcell { display: flex; align-items: center; gap: 4px; padding-left: 6px; border-left: 2px solid var(--line); min-width: 0; }
-.pcell .tsc { font: 700 11.5px var(--font-num); white-space: nowrap; }
+.mline { border-top: 1px dashed var(--line); padding: 8px 0; display: flex; flex-direction: column; gap: 5px; }
+.mhead { display: flex; align-items: baseline; gap: 8px; }
+.mhead .ttl { font-weight: 700; }
+.mchips { display: flex; flex-wrap: wrap; gap: 4px; }
+.tsc { font: 700 12.5px var(--font-num); }
 .prac .task { font-size: 16px; font-weight: 700; margin: 2px 0 4px; }
 .prac .score { display: flex; align-items: baseline; gap: 10px; margin: 10px 0 4px; }
 .prac .score .pts { font: 700 34px/1 var(--font-num); }
@@ -774,26 +773,20 @@ const explainKey = () => `${game.key}|${ply}|${$("depth").value}`;
 const redFmt = sc => !sc ? "" : sc.mate != null ? (sc.mate > 0 ? "M" + sc.mate : "−M" + -sc.mate) : (Math.abs(sc.cp) < 5 ? "" : sc.cp > 0 ? "+" : "−") + (Math.abs(sc.cp) / 100).toFixed(1);
 const redGood = sc => sc && (sc.mate != null ? sc.mate > 0 : sc.cp >= 0);
 function treeHtml(ex) {
-  const cell = (n, level, j) => {
-    const ln = ex.lines[n.lid], i = ln.vn.length - 1, span = 8 >> (level - 1);
-    const good = redGood(n.score);
-    return `<div class="pcell" style="grid-column:${level};grid-row:${j * span + 2} / span ${span}">
-      <button type="button" class="mvlink ${sideCls(ln.fen, i)}" data-src="ex" data-l="${n.lid}" data-i="${i}">${esc(ln.vn[i] || "?")}</button>
-      <span class="tsc" style="color:${good ? "var(--piece-red)" : "var(--ink)"}">${redFmt(n.score)}</span></div>`;
+  const row = (title, L) => {
+    if (!L) return "";
+    const ln = ex.lines[L.lid];
+    return `<div class="mline"><div class="mhead"><span class="ttl">${title}</span>
+      <span class="tsc" style="color:${redGood(L.score) ? "var(--piece-red)" : "var(--ink)"}">${redFmt(L.score)}</span></div>
+      <div class="mchips">${ln.vn.map((x, i) => `<button type="button" class="mvlink ${sideCls(ln.fen, i)}" data-src="ex" data-l="${L.lid}" data-i="${i}">${esc(x)}</button>`).join(" ")}</div></div>`;
   };
-  const pyramid = (title, root) => {
-    let h = "";
-    const walk = (n, level, j) => { h += cell(n, level, j); n.children.forEach((c, k) => walk(c, level + 1, j * 2 + k)); };
-    walk(root, 1, 0);
-    return `<div class="pyr"><div class="pttl">${title}</div><div class="pgrid">
-      <div class="phd" style="grid-column:1">Nước 1</div><div class="phd" style="grid-column:2">Nước 2</div>
-      <div class="phd" style="grid-column:3">Nước 3</div><div class="phd" style="grid-column:4">Nước 4</div>${h}</div></div>`;
-  };
-  return `<p class="hint">Mỗi nút tách 2 nước tốt nhất của máy. Điểm theo phía Đỏ (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm một nước để xem cả biến đến đó.</p>` +
-    (ex.pending ? `<p class="hint">Pikafish đang tính tiếp các cột sau…</p>` : "") +
-    pyramid(ex.master ? "Nước của bạn" : "Nước đã đi", ex.playedTree) + (ex.bestTree ? pyramid("Máy đi", ex.bestTree) : `<p class="hint">Máy cũng chọn nước này.</p>`) +
-    (!ex.master ? "" : ex.masterTree ? pyramid("Kỳ thủ đã đi", ex.masterTree)
-      : `<p class="hint">Kỳ thủ cũng đi ${ex.master === ex.played ? "đúng nước của bạn" : "đúng nước máy chọn"}.</p>`);
+  const same = (m, who) => `<p class="hint">${who}</p>`;
+  return `<p class="hint">Mỗi biến: nước đầu rồi các nước tốt nhất của máy (8 nước). Điểm theo phía Đỏ sau nước đầu (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm một nước để xem trên bàn cờ.</p>` +
+    row(ex.master ? "Nước của bạn" : "Nước đã đi", ex.playedLine) +
+    (ex.bestLine ? row("Máy đi", ex.bestLine) : ex.pending ? "" : same(0, "Máy cũng chọn nước này.")) +
+    (!ex.master ? "" : ex.masterLine ? row("Kỳ thủ đã đi", ex.masterLine)
+      : ex.pending ? "" : same(0, `Kỳ thủ cũng đi ${ex.master === ex.played ? "đúng nước của bạn" : "đúng nước máy chọn"}.`)) +
+    (ex.pending ? `<p class="hint">Pikafish đang tính tiếp…</p>` : "");
 }
 function explainHtml(ex) {
   if (ex.loading) return `<p class="hint">Pikafish đang tính các biến…</p>`;
@@ -812,7 +805,7 @@ async function explainMove() {
   catch (e) { explainCache[k] = { error: "Không tính được: " + e.message }; }
   if (game && explainKey() === k) renderDetail();
 }
-const TREE_VERSION = 4, TREE_DEPTH = 12;  // each node only needs its two best moves: depth 12 is plenty and fast
+const TREE_VERSION = 6, TREE_DEPTH = 18;  // one main line per move: a deeper search, still only a few engine calls
 async function treeFor(fen, move, master, onUpdate) {
   const ck = `tree${TREE_VERSION}:${fen}|${move}|${TREE_DEPTH}|${master || ""}`;
   let res = await kv.get(ck);
