@@ -1,0 +1,735 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Giải Mã Cờ Tướng</title>
+<!-- GitHub Pages cannot send COOP/COEP headers: this service worker adds them (needed for WebAssembly threads) -->
+<script src="coi-serviceworker.js"></script>
+<meta name="description" content="Phân tích ván cờ tướng và giải thích từng nước đi bằng Pikafish, chạy hoàn toàn trong trình duyệt.">
+<link rel="preconnect" href="https://fonts.googleapis.com" crossorigin>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap">
+<link rel="stylesheet" crossorigin="anonymous" href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@700&display=block&text=%E5%B8%A5%E4%BB%95%E7%9B%B8%E5%82%8C%E4%BF%A5%E7%82%AE%E5%85%B5%E5%B0%87%E5%A3%AB%E8%B1%A1%E9%A6%AC%E8%BB%8A%E7%A0%B2%E5%8D%92%E6%A5%9A%E6%B2%B3%E6%BC%A2%E7%95%8C">
+<style>
+/* Layout: board column (eval bar + board + controls) beside an analysis column; the game library is a slide-over drawer. */
+:root {
+  --paper: #f6f1ea;        /* page ground: rice paper */
+  --panel: #fffdf9;
+  --ink: #2a211c;
+  --muted: #7a6a5f;
+  --line: #e4d8cb;
+  --lacquer: #b8322a;      /* accent: red lacquer, as on the pieces */
+  --lacquer-soft: #f3d9d4;
+  --wood-1: #f1d9ae;
+  --wood-2: #e2c08a;
+  --grid: #8a5a2c;
+  --piece-red: #c0392b;
+  --piece-black: #2b2623;
+  --black-share: #ece4da;
+  --shadow: 0 1px 2px rgba(60, 30, 10, .08), 0 6px 24px rgba(60, 30, 10, .08);
+  --c-brilliant: #1fa3a0;
+  --c-best: #6fa83a;
+  --c-excellent: #8a5cd6;
+  --c-good: #4b8fd8;
+  --c-inaccuracy: #e2b130;
+  --c-mistake: #e8823a;
+  --c-blunder: #d64135;
+  --font-ui: "Be Vietnam Pro", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-num: "JetBrains Mono", ui-monospace, "SFMono-Regular", monospace;
+  --font-piece: "Noto Serif TC", "Noto Serif CJK SC", "Noto Serif SC", "Songti SC", "SimSun", "AR PL UMing CN", serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #1c1714; --panel: #262019; --ink: #f1e8de; --muted: #b3a294; --line: #3d332b;
+    --lacquer: #e0574c; --lacquer-soft: #4a2522; --black-share: #332b25; color-scheme: dark;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 24px rgba(0, 0, 0, .35);
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #1c1714; --panel: #262019; --ink: #f1e8de; --muted: #b3a294; --line: #3d332b;
+  --lacquer: #e0574c; --lacquer-soft: #4a2522; --black-share: #332b25; color-scheme: dark;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 6px 24px rgba(0, 0, 0, .35);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink); font: 14px/1.45 var(--font-ui);
+  padding-block: 16px 32px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+button, select, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--lacquer); outline-offset: 2px; }
+.num { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+
+header.top { display: flex; align-items: center; gap: 12px; max-width: 1240px; margin: 0 auto 14px; flex-wrap: wrap; }
+header.top h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: .01em; display: flex; align-items: center; gap: 10px; }
+.seal { width: 28px; height: 28px; border-radius: 6px; background: var(--lacquer); color: #fff; display: grid; place-items: center;
+  font-family: var(--font-piece); font-size: 17px; font-weight: 700; }
+.game-title { color: var(--muted); min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; font-weight: 500; }
+.btn:hover { border-color: var(--muted); }
+.btn.primary { background: var(--lacquer); border-color: var(--lacquer); color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); gap: 20px; max-width: 1240px; margin: 0 auto; align-items: start; }
+@media (max-width: 1000px) { main { grid-template-columns: minmax(0, 1fr); } }
+
+/* board column */
+.board-wrap { display: flex; gap: 10px; align-items: stretch; }
+.evalbar { width: 22px; border-radius: 6px; overflow: hidden; position: relative; background: var(--piece-black); flex: none; box-shadow: var(--shadow); }
+.evalbar .red { position: absolute; left: 0; right: 0; bottom: 0; background: var(--piece-red); transition: height .35s ease; }
+.evalbar .lbl { position: absolute; left: 0; right: 0; font: 700 9px var(--font-num); text-align: center; color: #fff; writing-mode: horizontal-tb; }
+.evalbar .lbl.bottom { bottom: 4px; } .evalbar .lbl.topl { top: 4px; }
+.board { flex: 1; min-width: 0; }
+.board svg { width: 100%; height: auto; display: block; border-radius: 14px; box-shadow: var(--shadow); }
+.controls { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+.controls .btn { min-width: 44px; }
+.toggle { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); font-size: 13px; }
+
+/* analysis column */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.review { display: flex; flex-direction: column; overflow: hidden; }
+.review h2 { font-size: 17px; margin: 0; padding: 14px 18px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid var(--line); }
+.review h2 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--lacquer); }
+.graph { border-bottom: 1px solid var(--line); background: var(--panel); cursor: pointer; }
+.graph svg { display: block; width: 100%; height: auto; }
+.status { padding: 10px 18px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.progress { flex: 1; min-width: 120px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--lacquer); width: 0; transition: width .3s; }
+.status select { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 3px 6px; }
+
+.players { display: grid; grid-template-columns: minmax(0, 1fr) 110px 110px; align-items: center; padding: 14px 18px 4px; gap: 8px 10px; }
+.players .who { text-align: center; background: var(--paper); border-radius: 10px; padding: 10px 6px; min-width: 0; }
+.players .name { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.avatar { width: 38px; height: 38px; border-radius: 50%; margin: 6px auto; display: grid; place-items: center; color: #fff;
+  font-family: var(--font-piece); font-size: 20px; font-weight: 700; }
+.acc { font: 700 24px var(--font-num); }
+.rowlabel { color: var(--muted); font-size: 13px; }
+.counts { display: grid; grid-template-columns: minmax(0, 1fr) 44px 30px 44px; gap: 6px 10px; padding: 8px 18px 14px; align-items: center; }
+.counts .n { font: 700 15px var(--font-num); text-align: center; }
+.badge { width: 22px; height: 22px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font: 700 11px var(--font-num); flex: none; }
+
+.detail { padding: 12px 18px; border-top: 1px solid var(--line); min-height: 92px; }
+.detail .headline { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; flex-wrap: wrap; }
+.detail .sub { color: var(--muted); margin-top: 4px; font-size: 13px; }
+.explain { margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.explain p { margin: 0; max-width: 70ch; }
+.explain details { color: var(--muted); font-size: 12.5px; }
+.explain details ul { margin: 6px 0 0; padding-left: 18px; }
+.explain .btn { align-self: flex-start; }
+.mvlink { font: inherit; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .92em; color: var(--ink);
+  background: var(--paper-2, rgba(127,127,127,.12)); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px;
+  margin: 1px 0; cursor: pointer; line-height: 1.5; }
+.mvlink:hover { border-color: var(--lacquer); }
+.mvlink.on { background: var(--lacquer); border-color: var(--lacquer); color: #fff; }
+.mvlink.seen { border-color: var(--lacquer); }
+.varbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 8px;
+  border: 1px solid var(--lacquer); border-radius: 8px; font-size: 13px; }
+.varbar .lbl { color: var(--lacquer); font-weight: 600; margin-right: 4px; }
+.varbar .seq { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; min-width: 0; }
+.varbar .ctl { display: flex; gap: 4px; }
+.detail .line { font-family: var(--font-num); font-size: 12.5px; margin-top: 6px; color: var(--ink); overflow-wrap: anywhere; }
+
+.moves { border-top: 1px solid var(--line); max-height: 300px; overflow-y: auto; padding: 6px 8px 10px; }
+.mrow { display: grid; grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr); gap: 4px; align-items: center; }
+.mrow .no { color: var(--muted); font: 12px var(--font-num); text-align: right; padding-right: 4px; }
+.mv { border: 0; background: none; text-align: left; padding: 4px 8px; border-radius: 6px; display: flex; gap: 6px; align-items: center; font: 500 13.5px var(--font-num); min-width: 0; }
+.mv:hover { background: var(--paper); }
+.mv.cur { background: var(--lacquer-soft); }
+.mv .badge { width: 16px; height: 16px; font-size: 8.5px; }
+
+/* drawer */
+.drawer { position: fixed; inset: 0 auto 0 0; width: min(440px, 100vw); background: var(--panel); border-right: 1px solid var(--line);
+  box-shadow: var(--shadow); z-index: 20; display: flex; flex-direction: column; transform: translateX(-102%); transition: transform .25s ease;
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px calc(env(safe-area-inset-bottom, 0px) + 14px) max(16px, env(safe-area-inset-left, 0px)); }
+.drawer.open { transform: none; }
+.scrim { position: fixed; inset: 0; background: rgba(20, 10, 5, .35); z-index: 19; }
+.drawer h3 { margin: 0 0 10px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.tabs .btn[aria-selected="true"] { background: var(--ink); color: var(--panel); border-color: var(--ink); }
+.search { width: 100%; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 8px 10px; }
+.glist { overflow-y: auto; flex: 1; margin-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+.gitem { border: 0; background: none; text-align: left; padding: 8px 8px; border-radius: 8px; display: grid; gap: 2px; }
+.gitem:hover, .gitem.cur { background: var(--paper); }
+.gitem .vs { font-weight: 600; overflow-wrap: anywhere; }
+.gitem .meta { color: var(--muted); font-size: 12px; }
+.res { font-family: var(--font-num); font-size: 12px; padding: 1px 6px; border-radius: 4px; background: var(--line); margin-left: 4px; }
+.total { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.form { display: flex; flex-direction: column; gap: 8px; }
+.form textarea { min-height: 150px; resize: vertical; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 8px 10px; font-family: var(--font-num); font-size: 12.5px; }
+.form .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.form input { border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 7px 10px; min-width: 0; }
+.hint { color: var(--muted); font-size: 12px; }
+.err { color: var(--c-blunder); font-size: 13px; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1><span class="seal">帥</span>Giải Mã Cờ Tướng</h1>
+  <span class="game-title" id="gameTitle">Đang tải…</span>
+  <button class="btn" id="openLib" type="button">Kho ván</button>
+</header>
+
+<main>
+  <section>
+    <div class="varbar" id="varbar" hidden></div>
+    <div class="board-wrap">
+      <div class="evalbar" id="evalbar" title="Ưu thế (phần đỏ = Đỏ)"><div class="red" id="evalRed" style="height:50%"></div>
+        <div class="lbl topl" id="evalTop"></div><div class="lbl bottom" id="evalBottom"></div></div>
+      <div class="board" id="board"></div>
+    </div>
+    <div class="controls">
+      <button class="btn" id="bFirst" type="button" aria-label="Về đầu">⏮</button>
+      <button class="btn" id="bPrev" type="button" aria-label="Lùi">◀</button>
+      <button class="btn" id="bNext" type="button" aria-label="Tiến">▶</button>
+      <button class="btn" id="bLast" type="button" aria-label="Về cuối">⏭</button>
+      <button class="btn" id="bFlip" type="button">Lật bàn</button>
+      <label class="toggle"><input type="checkbox" id="showEngine" checked> Gợi ý của máy</label>
+    </div>
+  </section>
+
+  <section class="card review">
+    <h2><span class="dot"></span>Đánh giá ván đấu</h2>
+    <div class="graph" id="graph" title="Bấm để đến nước đó"></div>
+    <div class="hint" id="engineStatus" hidden></div>
+    <div class="status">
+      <span id="statusText">Chưa phân tích</span>
+      <div class="progress"><i id="progressBar"></i></div>
+      <label>Độ sâu <select id="depth">
+        <option value="12">12 · nhanh</option><option value="16" selected>16</option>
+        <option value="20">20</option><option value="24">24 · kỹ</option></select></label>
+    </div>
+    <div class="players" id="players"></div>
+    <div class="counts" id="counts"></div>
+    <div class="detail" id="detail"></div>
+    <div class="moves" id="moves"></div>
+  </section>
+</main>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" aria-label="Kho ván">
+  <h3>Kho ván <button class="btn" id="closeLib" type="button">Đóng</button></h3>
+  <div class="tabs" role="tablist">
+    <button class="btn" role="tab" id="tabDb" aria-selected="true" type="button">Ván cao thủ</button>
+    <button class="btn" role="tab" id="tabImport" aria-selected="false" type="button">Nhập ván</button>
+  </div>
+  <div id="paneDb" style="display:flex;flex-direction:column;min-height:0;flex:1">
+    <input class="search" id="q" type="search" placeholder="Tìm kỳ thủ, giải đấu, năm…" autocomplete="off">
+    <div class="total" id="total"></div>
+    <div class="glist" id="glist"></div>
+  </div>
+  <div id="paneImport" class="form" hidden>
+    <p class="hint">Dán nước đi dạng <b>h2e2 h9g7</b> hoặc <b>H2-E2 H9-G7</b>. Muốn bắt đầu từ thế cờ khác, đặt FEN ở dòng đầu.</p>
+    <textarea id="importText" placeholder="h2e2 h9g7 h0g2 i9h9 i0h0 b9c7"></textarea>
+    <div class="two"><input id="importRed" placeholder="Tên bên Đỏ"><input id="importBlack" placeholder="Tên bên Đen"></div>
+    <div class="err" id="importErr"></div>
+    <button class="btn primary" id="importBtn" type="button">Nhập và phân tích</button>
+  </div>
+</aside>
+
+<script type="module">
+import { Engine, browserTransport } from "./js/engine.js";
+import { Board } from "./js/board.js";
+import { positionSummary, classify, round } from "./js/analysis.js";
+import { Explainer } from "./js/explain.js";
+import { search, getGame, importGame } from "./js/db.js";
+import { kv } from "./js/store.js";
+const CLS = {
+  brilliant:  { vn: "Nước đi tuyệt diệu",   sym: "!!", color: "var(--c-brilliant)" },
+  best:       { vn: "Tốt nhất",              sym: "★",  color: "var(--c-best)" },
+  excellent:  { vn: "Tuyệt vời",             sym: "!",  color: "var(--c-excellent)" },
+  good:       { vn: "Tốt",                   sym: "✓",  color: "var(--c-good)" },
+  inaccuracy: { vn: "Không chính xác",       sym: "?!", color: "var(--c-inaccuracy)" },
+  mistake:    { vn: "Sai lầm",               sym: "?",  color: "var(--c-mistake)" },
+  blunder:    { vn: "Sai lầm nghiêm trọng",  sym: "??", color: "var(--c-blunder)" },
+};
+const PIECE_CH = { K: "帥", A: "仕", B: "相", N: "傌", R: "俥", C: "炮", P: "兵",
+                   k: "將", a: "士", b: "象", n: "馬", r: "車", c: "砲", p: "卒" };
+const S = 56, M = 46, W = M * 2 + S * 8, H = M * 2 + S * 9;
+const $ = id => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+                set(k, v) { try { localStorage.setItem(k, v); } catch {} } };
+
+let game = null, an = null, ply = 0, flipped = false, pollTimer = null, offset = 0, query = "";
+
+/* ------------------------------------------------------------ board */
+function parseFen(fen) {
+  const rows = fen.split(" ")[0].split("/"), sq = new Array(90).fill(null);
+  rows.forEach((row, r) => { let c = 0; for (const ch of row) { if (/\d/.test(ch)) c += +ch; else sq[r * 9 + c++] = ch; } });
+  return sq;
+}
+const sqOf = s => (9 - +s[1]) * 9 + (s.charCodeAt(0) - 97);
+function xy(sq) {
+  let r = Math.floor(sq / 9), c = sq % 9;
+  if (flipped) { r = 9 - r; c = 8 - c; }
+  return [M + c * S, M + r * S];
+}
+
+function boardSvg(fen, lastMove, cls, arrows) {
+  const sq = parseFen(fen);
+  let g = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Bàn cờ">
+  <defs><linearGradient id="wood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--wood-1)"/><stop offset="1" stop-color="var(--wood-2)"/></linearGradient>
+  <marker id="ah-best" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--c-best)"/></marker>
+  <marker id="ah-good" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="3.2" markerHeight="3.2" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="var(--c-good)"/></marker>
+  <radialGradient id="pr" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#e0574c"/><stop offset="1" stop-color="var(--piece-red)"/></radialGradient>
+  <radialGradient id="pb" cx=".4" cy=".35" r=".75"><stop offset="0" stop-color="#4a423c"/><stop offset="1" stop-color="var(--piece-black)"/></radialGradient></defs>
+  <rect x="0" y="0" width="${W}" height="${H}" fill="url(#wood)"/>
+  <rect x="${M - 6}" y="${M - 6}" width="${S * 8 + 12}" height="${S * 9 + 12}" fill="none" stroke="var(--grid)" stroke-width="3"/>`;
+  const L = (x1, y1, x2, y2, w = 1.2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="var(--grid)" stroke-width="${w}"/>`;
+  for (let r = 0; r < 10; r++) g += L(M, M + r * S, M + 8 * S, M + r * S);
+  for (let c = 0; c < 9; c++) {
+    if (c === 0 || c === 8) g += L(M + c * S, M, M + c * S, M + 9 * S);
+    else { g += L(M + c * S, M, M + c * S, M + 4 * S); g += L(M + c * S, M + 5 * S, M + c * S, M + 9 * S); }
+  }
+  for (const r0 of [0, 7]) {
+    g += L(M + 3 * S, M + r0 * S, M + 5 * S, M + (r0 + 2) * S);
+    g += L(M + 5 * S, M + r0 * S, M + 3 * S, M + (r0 + 2) * S);
+  }
+  g += `<text x="${M + 2 * S}" y="${M + 4.5 * S}" font-family="var(--font-piece)" font-size="26" fill="var(--grid)" text-anchor="middle" dominant-baseline="central" opacity=".8">楚 河</text>
+        <text x="${M + 6 * S}" y="${M + 4.5 * S}" font-family="var(--font-piece)" font-size="26" fill="var(--grid)" text-anchor="middle" dominant-baseline="central" opacity=".8">漢 界</text>`;
+  // file numbers: Black's 1..9 along the top (from Black's right), Red's along the bottom
+  for (let c = 0; c < 9; c++) {
+    const top = flipped ? 9 - c : c + 1, bottom = flipped ? c + 1 : 9 - c;
+    g += `<text x="${M + c * S}" y="${M - 31}" font-size="11" fill="var(--grid)" text-anchor="middle" font-family="var(--font-num)">${top}</text>`;
+    g += `<text x="${M + c * S}" y="${M + 9 * S + 37}" font-size="11" fill="var(--grid)" text-anchor="middle" font-family="var(--font-num)">${bottom}</text>`;
+  }
+  if (lastMove) {
+    const [fx, fy] = xy(sqOf(lastMove.slice(0, 2)));
+    g += `<circle cx="${fx}" cy="${fy}" r="9" fill="none" stroke="var(--lacquer)" stroke-width="2" stroke-dasharray="3 3" opacity=".9"/>`;
+  }
+  for (let i = 0; i < 90; i++) {
+    const p = sq[i]; if (!p) continue;
+    const [x, y] = xy(i), red = p === p.toUpperCase();
+    const isTo = lastMove && sqOf(lastMove.slice(2, 4)) === i;
+    if (isTo) g += `<circle cx="${x}" cy="${y}" r="27" fill="none" stroke="${cls ? CLS[cls].color : "var(--lacquer)"}" stroke-width="4" opacity=".85"/>`;
+    g += `<g><circle cx="${x}" cy="${y + 1.5}" r="23.5" fill="rgba(60,30,10,.28)"/>
+      <circle cx="${x}" cy="${y}" r="23" fill="url(#${red ? "pr" : "pb"})"/>
+      <circle cx="${x}" cy="${y}" r="19" fill="none" stroke="rgba(255,255,255,.55)" stroke-width="1.2"/>
+      <text x="${x}" y="${y + 1}" text-anchor="middle" dominant-baseline="central" font-family="var(--font-piece)" font-weight="700" font-size="24" fill="#fff">${PIECE_CH[p]}</text></g>`;
+  }
+  for (const a of arrows) {
+    const [x1, y1] = xy(sqOf(a.move.slice(0, 2))), [x2, y2] = xy(sqOf(a.move.slice(2, 4)));
+    const d = Math.hypot(x2 - x1, y2 - y1) || 1, k = (d - 16) / d;
+    g += `<line x1="${x1}" y1="${y1}" x2="${x1 + (x2 - x1) * k}" y2="${y1 + (y2 - y1) * k}" stroke="${a.color}" stroke-width="9" stroke-linecap="round" opacity=".72" marker-end="url(#ah-${a.kind})"/>`;
+  }
+  if (lastMove && cls) {
+    const [x, y] = xy(sqOf(lastMove.slice(2, 4)));
+    g += `<g><circle cx="${x + 19}" cy="${y - 19}" r="11" fill="${CLS[cls].color}" stroke="#fff" stroke-width="2"/>
+      <text x="${x + 19}" y="${y - 18.5}" text-anchor="middle" dominant-baseline="central" font-family="var(--font-num)" font-weight="700" font-size="${CLS[cls].sym.length > 1 ? 9.5 : 12}" fill="#fff">${CLS[cls].sym}</text></g>`;
+  }
+  return g + "</svg>";
+}
+
+/* SVG presentation attributes don't take var(): resolve tokens to their current values */
+function resolveVars(svg) {
+  const cs = getComputedStyle(document.documentElement);
+  return svg.replace(/var\((--[\w-]+)\)/g, (_, n) => cs.getPropertyValue(n).trim().replace(/"/g, "'"));
+}
+
+/* ------------------------------------------------------------ helpers */
+const pos = i => an && an.positions[i];
+function fmtEval(p) {
+  if (!p) return "";
+  if (p.terminal) return "Hết";
+  if (p.red_mate != null) return (p.red_mate > 0 ? "+M" : "−M") + Math.abs(p.red_mate);
+  const v = p.red_cp / 100;
+  return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(1);
+}
+const moverIsRed = i => ((i % 2 === 0) === (game.start_fen.split(" ")[1] !== "b"));
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* ------------------------------------------------------------ variations (clickable lines) */
+let vari = null;  // {fen, moves, idx, vn, src}: a line from the explanation / engine, idx = moves played
+function playMoves(fen, moves) {
+  const sq = parseFen(fen);
+  let red = fen.split(" ")[1] !== "b";
+  for (const m of moves) { const f = sqOf(m.slice(0, 2)), t = sqOf(m.slice(2, 4)); sq[t] = sq[f]; sq[f] = null; red = !red; }
+  let rows = [];
+  for (let r = 0; r < 10; r++) {
+    let row = "", n = 0;
+    for (let c = 0; c < 9; c++) { const x = sq[r * 9 + c]; if (x) { if (n) row += n; n = 0; row += x; } else n++; }
+    rows.push(row + (n || ""));
+  }
+  return rows.join("/") + (red ? " w" : " b");
+}
+function lineOf(src, l) {
+  if (src === "ex") { const ex = explainCache[explainKey()]; return ex && ex.lines && ex.lines[+l]; }
+  if (src === "eng") { const p = pos(ply); return p && p.lines[0] && { fen: game.fens[ply], moves: p.lines[0].pv, vn: p.lines[0].vn }; }
+  if (src === "best") { const p = pos(ply - 1); return p && p.lines[0] && { fen: game.fens[ply - 1], moves: p.lines[0].pv, vn: p.lines[0].vn }; }
+}
+const linkify = (vn, src, l) => vn.map((x, i) => `<button type="button" class="mvlink" data-src="${src}" data-l="${l}" data-i="${i}">${esc(x)}</button>`).join(" ");
+function openVar(src, l, i) {
+  const line = lineOf(src, l);
+  if (!line) return;
+  const vn = line.vn || null;
+  vari = { fen: line.fen, moves: line.moves, idx: +i + 1, vn, src, l };
+  render();
+}
+function renderVar() {
+  const bar = $("varbar");
+  if (!vari) { bar.hidden = true; return; }
+  const { moves, idx } = vari;
+  const names = vari.vn || moves.map(m => m);
+  bar.hidden = false;
+  bar.innerHTML = `<span class="lbl">Đang xem biến</span><span class="seq">${names.slice(0, moves.length).map((x, i) =>
+      `<button type="button" class="mvlink${i === idx - 1 ? " on" : i < idx ? " seen" : ""}" data-vi="${i + 1}">${esc(x)}</button>`).join("")}</span>
+    <span class="ctl"><button class="btn" type="button" data-vi="${idx - 1}" aria-label="Lùi trong biến">◀</button>
+    <button class="btn" type="button" data-vi="${idx + 1}" aria-label="Tiến trong biến">▶</button>
+    <button class="btn" type="button" id="varExit">Quay lại ván (Esc)</button></span>`;
+}
+function stepVar(i) { if (!vari) return; vari.idx = Math.max(0, Math.min(vari.moves.length, i)); render(); }
+
+/* ------------------------------------------------------------ render */
+function render() {
+  if (!game) return;
+  const N = game.moves.length;
+  ply = Math.max(0, Math.min(N, ply));
+  renderVar();
+  if (vari) {
+    const { fen, moves, idx } = vari;
+    const next = idx < moves.length ? [{ move: moves[idx], color: "var(--c-good)", kind: "good" }] : [];
+    $("board").innerHTML = resolveVars(boardSvg(playMoves(fen, moves.slice(0, idx)), idx ? moves[idx - 1] : null, null, next));
+    renderGraph(); renderPlayers(); renderDetail(); renderMoves();
+    return;
+  }
+  const last = ply > 0 ? game.moves[ply - 1] : null;
+  const mc = ply > 0 && an && an.moves[ply - 1];
+  const arrows = [];
+  if (mc && !["best", "brilliant"].includes(mc.cls)) arrows.push({ move: mc.best, color: "var(--c-best)", kind: "best" });
+  const p = pos(ply);
+  if ($("showEngine").checked && p && p.lines && p.lines[0] && ply < N) arrows.push({ move: p.lines[0].move, color: "var(--c-good)", kind: "good" });
+  $("board").innerHTML = resolveVars(boardSvg(game.fens[ply], last, mc && mc.cls, arrows));
+
+  // eval bar (red share from the bottom when Red is at the bottom)
+  const re = p ? p.red_e : 0.5;
+  $("evalRed").style.height = (flipped ? 1 - re : re) * 100 + "%";
+  $("evalRed").style.background = flipped ? "var(--piece-black)" : "var(--piece-red)";
+  $("evalbar").style.background = flipped ? "var(--piece-red)" : "var(--piece-black)";
+  const ev = fmtEval(p);
+  $("evalBottom").textContent = re >= 0.5 !== flipped ? ev : "";
+  $("evalTop").textContent = re >= 0.5 !== flipped ? "" : ev;
+
+  renderGraph(); renderPlayers(); renderDetail(); renderMoves();
+}
+
+function renderGraph() {
+  const GW = 600, GH = 110, N = Math.max(1, game.moves.length);
+  const X = i => (i / N) * GW, Y = e => GH - e * GH;
+  let s = `<svg viewBox="0 0 ${GW} ${GH}" preserveAspectRatio="none" style="height:110px">
+    <rect width="${GW}" height="${GH}" fill="var(--black-share)"/>`;
+  const ps = an ? an.positions : [];
+  if (ps.length) {
+    let d = `M0,${GH}`;
+    ps.forEach((p, i) => d += ` L${X(i)},${Y(p.red_e)}`);
+    d += ` L${X(ps.length - 1)},${GH} Z`;
+    s += `<path d="${d}" fill="var(--lacquer)" opacity=".28"/>`;
+    let l = ""; ps.forEach((p, i) => l += (i ? " L" : "M") + `${X(i)},${Y(p.red_e)}`);
+    s += `<path d="${l}" fill="none" stroke="var(--lacquer)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>`;
+  }
+  s += `<line x1="0" y1="${GH / 2}" x2="${GW}" y2="${GH / 2}" stroke="var(--muted)" stroke-dasharray="4 4" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>`;
+  if (an) an.moves.forEach((m, i) => {
+    if (m && ["mistake", "blunder", "brilliant"].includes(m.cls) && ps[i + 1])
+      s += `<line x1="${X(i + 1)}" y1="0" x2="${X(i + 1)}" y2="${GH}" stroke="${CLS[m.cls].color}" stroke-width="2" vector-effect="non-scaling-stroke" opacity=".75"/>`;
+  });
+  s += `<line x1="${X(ply)}" y1="0" x2="${X(ply)}" y2="${GH}" stroke="var(--ink)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`;
+  $("graph").innerHTML = resolveVars(s + "</svg>");
+}
+
+function renderPlayers() {
+  const m = game.meta, sum = an && an.summary;
+  const acc = side => sum && sum[side].accuracy != null ? Math.round(sum[side].accuracy) : "–";
+  $("players").innerHTML = `<span class="rowlabel">Kỳ thủ<br><br>Độ chính xác</span>
+    <div class="who"><div class="name" title="${esc(m.red)}">${esc(m.red)}</div><div class="avatar" style="background:var(--piece-red)">帥</div><div class="acc">${acc("red")}</div></div>
+    <div class="who"><div class="name" title="${esc(m.black)}">${esc(m.black)}</div><div class="avatar" style="background:var(--piece-black)">將</div><div class="acc">${acc("black")}</div></div>`;
+  let c = "";
+  for (const [k, v] of Object.entries(CLS)) {
+    const r = sum ? sum.red.counts[k] : "–", b = sum ? sum.black.counts[k] : "–";
+    c += `<span class="rowlabel">${v.vn}</span><span class="n" style="color:${v.color}">${r}</span>
+      <span class="badge" style="background:${v.color}">${v.sym}</span><span class="n" style="color:${v.color}">${b}</span>`;
+  }
+  $("counts").innerHTML = c;
+}
+
+function renderDetail() {
+  const p = pos(ply);
+  let h = "";
+  if (ply === 0) {
+    h = `<div class="headline">Thế cờ ban đầu</div>`;
+  } else {
+    const i = ply - 1, mc = an && an.moves[i];
+    const side = moverIsRed(i) ? "Đỏ" : "Đen";
+    h = `<div class="headline">${mc ? `<span class="badge" style="background:${CLS[mc.cls].color}">${CLS[mc.cls].sym}</span>` : ""}
+      ${side}: <span class="num">${esc(game.vn[i])}</span>${mc ? ` là nước <span style="color:${CLS[mc.cls].color}">${CLS[mc.cls].vn.toLowerCase()}</span>` : ""}</div>`;
+    if (mc && !["best", "brilliant"].includes(mc.cls))
+      h += `<div class="sub">Nước tốt nhất: <b class="num">${esc(mc.best_vn)}</b> · mất ${(mc.loss * 100).toFixed(1)} điểm % thắng</div>
+            <div class="line">${linkify(mc.best_line_vn, "best", 0)}</div>`;
+  }
+  if (p) {
+    const winRed = Math.round(p.red_e * 100);
+    h += `<div class="sub">Đánh giá: <b class="num">${fmtEval(p)}</b> · Đỏ ${winRed}% / Đen ${100 - winRed}% (điểm kỳ vọng)</div>`;
+    if (p.lines && p.lines[0] && ply < game.moves.length)
+      h += `<div class="line">Máy gợi ý: ${linkify(p.lines[0].vn, "eng", 0)}</div>`;
+  } else if (an && an.status !== "done") {
+    h += `<div class="sub">Đang chờ Pikafish phân tích thế cờ này…</div>`;
+  }
+  if (ply > 0) {
+    const ex = explainCache[explainKey()];
+    h += `<div class="explain" id="explain">${ex ? explainHtml(ex)
+      : `<button class="btn" id="explainBtn" type="button">Giải thích nước này</button>`}</div>`;
+  }
+  $("detail").innerHTML = h;
+  if (vari) $("detail").querySelectorAll(`.mvlink[data-src="${vari.src}"][data-l="${vari.l}"]`).forEach(b => {
+    const i = +b.dataset.i; b.classList.toggle("on", i === vari.idx - 1); b.classList.toggle("seen", i < vari.idx - 1);
+  });
+}
+
+const explainCache = {};
+const explainKey = () => `${game.key}|${ply}|${$("depth").value}`;
+function explainHtml(ex) {
+  if (ex.loading) return `<p class="hint">Pikafish đang dựng lập luận cho nước này…</p>`;
+  if (ex.error) return `<p class="err">${esc(ex.error)}</p>`;
+  const preds = (ex.leaf && ex.leaf.preds || []).map(p => `<li>${esc(p.text)}${p.cf_drop != null ? ` <span class="num">(phản chứng: ${Math.round(p.cf_drop * 100)}%)</span>` : ""}</li>`).join("");
+  const tok = t => esc(t).replace(/⟦(\d+)\|(\d+)\|([^⟧]+)⟧/g,
+    (_, l, i, x) => `<button type="button" class="mvlink" data-src="ex" data-l="${l}" data-i="${i}">${x}</button>`);
+  return `<p class="hint">Bấm vào một nước để xem trên bàn cờ.</p>` + ex.text.map(t => `<p>${tok(t)}</p>`).join("") +
+    `<details><summary>Các sự kiện trên bàn cờ ở cuối diễn biến chính</summary><ul>${preds || "<li>Không có gì đặc biệt</li>"}</ul></details>`;
+}
+const EXPLAIN_DEPTH = 16;  // single-threaded search depth for explanations
+async function explainMove() {
+  const k = explainKey(), g = game, i = ply - 1, d = +$("depth").value;
+  explainCache[k] = { loading: true }; renderDetail();
+  try {
+    const fen = g.fens[i], move = g.moves[i], ck = `explain:${fen}|${move}|${d}`;
+    let res = await kv.get(ck);
+    if (!res) {
+      await engineReady();
+      // the game analysis is the reference: same best move, class and numbers as shown on the page
+      const job = jobs.get(`${g.key}|${d}`), pos = job ? job.positions : [];
+      let best = null, cls = null, ref = null;
+      if (pos[i] && pos[i].lines.length) {
+        best = pos[i].lines[0].move;
+        if (pos[i + 1]) {
+          cls = classify(g, pos)[0][i]?.cls || null;
+          if (pos[i + 1].lines.length)
+            ref = { best_line: pos[i].lines[0], best_e: pos[i].e, played_e: round(1 - pos[i + 1].e, 4), punish_line: pos[i + 1].lines[0] };
+        }
+      }
+      res = await new Explainer(engine, EXPLAIN_DEPTH).explain(fen, move, best, cls, ref);
+      kv.set(ck, res);
+    }
+    explainCache[k] = res;
+  } catch (e) { explainCache[k] = { error: "Không giải thích được: " + e.message }; }
+  if (game && explainKey() === k) renderDetail();
+}
+
+function renderMoves() {
+  const rows = []; let row = null, no = 0;
+  game.moves.forEach((mv, i) => {
+    const red = moverIsRed(i);
+    if (red || !row) { no++; row = { no, red: null, black: null }; rows.push(row); }
+    row[red ? "red" : "black"] = i;
+  });
+  const cell = i => {
+    if (i == null) return `<span></span>`;
+    const mc = an && an.moves[i];
+    const b = mc ? `<span class="badge" style="background:${CLS[mc.cls].color}">${CLS[mc.cls].sym}</span>` : "";
+    return `<button class="mv${ply === i + 1 ? " cur" : ""}" data-ply="${i + 1}" type="button">${b}${esc(game.vn[i])}</button>`;
+  };
+  $("moves").innerHTML = rows.map(r => `<div class="mrow"><span class="no">${r.no}.</span>${cell(r.red)}${cell(r.black)}</div>`).join("");
+  const cur = $("moves").querySelector(".cur");
+  if (cur) { const box = $("moves"); const t = cur.offsetTop - box.offsetTop;
+    if (t < box.scrollTop || t > box.scrollTop + box.clientHeight - 30) box.scrollTop = t - box.clientHeight / 2; }
+}
+
+function renderStatus() {
+  const total = game ? game.fens.length : 0, done = an ? an.done : 0;
+  $("progressBar").style.width = total ? (done / total * 100) + "%" : "0";
+  const st = an ? an.status : "none";
+  $("statusText").textContent = an && an.error ? "Lỗi: " + an.error
+    : st === "done" ? `Đã phân tích ${total} thế cờ`
+    : st === "running" ? `Pikafish đang phân tích ${done}/${total}`
+    : st === "queued" ? "Đang chờ Pikafish…"
+    : st === "paused" ? `Tạm dừng ở ${done}/${total}` : "Chưa phân tích";
+}
+
+/* ------------------------------------------------------------ data flow */
+async function openGame(key) {
+  clearTimeout(pollTimer);
+  try { game = await getGame(key); if (!game) throw new Error("không có ván này"); }
+  catch (e) { $("gameTitle").textContent = "Không mở được ván: " + e.message; return; }
+  store.set("xq-last-game", key);
+  if (location.hash !== "#" + key) history.replaceState(null, "", "#" + key);
+  an = null; ply = 0; vari = null;
+  const m = game.meta;
+  $("gameTitle").textContent = `${m.red} – ${m.black} · ${m.result}${m.event ? " · " + m.event : ""}${m.date ? " · " + m.date : ""}`;
+  document.querySelectorAll(".gitem").forEach(el => el.classList.toggle("cur", el.dataset.key === key));
+  render(); renderStatus();
+  analyse();
+}
+
+/* Analysis runs in the page: one job per (game, depth), a new game pauses the running one. */
+const jobs = new Map();
+let current = null, running = false;
+function view(job) {
+  const [moves, summary] = classify(job.game, job.positions);
+  return { status: job.status, error: job.error, done: job.positions.length, total: job.game.fens.length,
+           positions: job.positions, moves, summary };
+}
+async function analyse() {
+  if (!game) return;
+  const depth = +$("depth").value, jk = `${game.key}|${depth}`;
+  let job = jobs.get(jk);
+  if (!job) {
+    const saved = await kv.get(`analysis:${jk}`);
+    job = { key: jk, game, depth, positions: saved && saved.length <= game.fens.length ? saved : [], status: "queued", error: null };
+    if (job.positions.length === game.fens.length) job.status = "done";
+    jobs.set(jk, job);
+  }
+  current = jk;
+  an = view(job); render(); renderStatus();
+  runJobs();
+}
+async function runJobs() {
+  if (running) return;
+  running = true;
+  try {
+    for (;;) {
+      const job = jobs.get(current);
+      if (!job || job.status === "done" || job.status === "error") break;
+      try {
+        await engineReady();
+        job.status = "running";
+        while (job.positions.length < job.game.fens.length && current === job.key) {
+          const fen = job.game.fens[job.positions.length];
+          const n = new Board(fen).legalMoves().length;
+          const lines = n ? await engine.analyse(fen, job.depth, 2, { threads: analysisThreads }) : [];
+          if (n && !lines.length) throw new Error("Pikafish không trả lời");
+          job.positions.push(positionSummary(fen, lines, n));
+          if (job.positions.length % 10 === 0) kv.set(`analysis:${job.key}`, job.positions);
+          if (current === job.key) { an = view(job); render(); renderStatus(); }
+        }
+        if (job.positions.length === job.game.fens.length) { job.status = "done"; kv.set(`analysis:${job.key}`, job.positions); }
+        else job.status = "paused";
+      } catch (e) { job.status = "error"; job.error = e.message; }
+      if (current === job.key) { an = view(job); render(); renderStatus(); }
+    }
+  } finally { running = false; }
+}
+
+/* Pikafish (WebAssembly) starts once, on first use. */
+let engine = null, enginePromise = null;
+const analysisThreads = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
+function engineReady() {
+  return enginePromise ||= (async () => {
+    setEngineStatus("Đang tải Pikafish…");
+    const t = browserTransport("engine-worker.js", { onProgress: (a, b) =>
+      setEngineStatus(`Đang tải mạng NNUE của Pikafish: ${(a / 1048576).toFixed(0)}${b ? "/" + (b / 1048576).toFixed(0) : ""} MB (chỉ lần đầu)`) });
+    await t.ready;
+    const e = new Engine(t);
+    await e.init({ threads: analysisThreads, hash: 128 });
+    engine = e;
+    setEngineStatus("");
+  })().catch(e => { enginePromise = null; setEngineStatus("Không khởi động được Pikafish: " + e.message); throw e; });
+}
+function setEngineStatus(t) { const el = $("engineStatus"); el.textContent = t; el.hidden = !t; }
+
+async function loadGames(reset) {
+  if (reset) { offset = 0; $("glist").innerHTML = ""; }
+  let r;
+  try { r = await search(query, offset); }
+  catch (e) { $("total").textContent = "Lỗi: " + e.message; return r; }
+  const item = g => `<button class="gitem" data-key="${esc(g.key)}" type="button">
+      <span class="vs">${esc(g.red)} <span style="color:var(--muted)">vs</span> ${esc(g.black)}<span class="res">${esc(g.result)}</span></span>
+      <span class="meta">${esc(g.event || "")}${g.date ? " · " + esc(g.date) : ""} · ${g.plies} nước</span></button>`;
+  let html = "";
+  if (reset && r.user && r.user.length && !query) html += `<div class="total">Ván đã nhập</div>` + r.user.map(item).join("") + `<div class="total">Ván cao thủ (MoonRiver)</div>`;
+  html += r.games.map(item).join("");
+  $("glist").querySelector(".more")?.remove();
+  $("glist").insertAdjacentHTML("beforeend", html);
+  offset += r.games.length;
+  if (offset < r.total) $("glist").insertAdjacentHTML("beforeend", `<button class="btn more" type="button">Xem thêm</button>`);
+  $("total").textContent = `${r.total.toLocaleString("vi-VN")} ván${query ? ` khớp “${query}”` : ""}`;
+  return r;
+}
+
+function setDrawer(open) { $("drawer").classList.toggle("open", open); $("scrim").hidden = !open; if (open) $("q").focus(); }
+
+/* ------------------------------------------------------------ events */
+$("bFirst").onclick = () => { vari = null; ply = 0; render(); };
+$("bPrev").onclick = () => { vari = null; ply--; render(); };
+$("bNext").onclick = () => { vari = null; ply++; render(); };
+$("bLast").onclick = () => { vari = null; ply = game ? game.moves.length : 0; render(); };
+$("bFlip").onclick = () => { flipped = !flipped; render(); };
+$("showEngine").onchange = render;
+$("depth").onchange = () => { an = null; render(); renderStatus(); analyse(); };
+$("detail").onclick = e => {
+  if (e.target.id === "explainBtn") return explainMove();
+  const b = e.target.closest(".mvlink"); if (b) openVar(b.dataset.src, b.dataset.l, b.dataset.i);
+};
+$("varbar").onclick = e => {
+  if (e.target.id === "varExit") { vari = null; render(); return; }
+  const b = e.target.closest("[data-vi]"); if (b) stepVar(+b.dataset.vi);
+};
+$("moves").onclick = e => { const b = e.target.closest(".mv"); if (b) { vari = null; ply = +b.dataset.ply; render(); } };
+$("graph").onclick = e => {
+  if (!game) return; const r = $("graph").getBoundingClientRect();
+  vari = null; ply = Math.round((e.clientX - r.left) / r.width * game.moves.length); render();
+};
+document.addEventListener("keydown", e => {
+  if (e.target.matches("input, textarea, select")) return;
+  if (vari) {
+    if (e.key === "ArrowLeft") stepVar(vari.idx - 1); else if (e.key === "ArrowRight") stepVar(vari.idx + 1);
+    else if (e.key === "Home") stepVar(0); else if (e.key === "End") stepVar(vari.moves.length);
+    else if (e.key === "Escape") { vari = null; render(); } else if (e.key === "f") { flipped = !flipped; render(); } else return;
+    e.preventDefault(); return;
+  }
+  if (e.key === "ArrowLeft") { ply--; render(); } else if (e.key === "ArrowRight") { ply++; render(); }
+  else if (e.key === "Home") { ply = 0; render(); } else if (e.key === "End") { ply = game.moves.length; render(); }
+  else if (e.key === "f") { flipped = !flipped; render(); } else return;
+  e.preventDefault();
+});
+$("openLib").onclick = () => setDrawer(true);
+$("closeLib").onclick = () => setDrawer(false);
+$("scrim").onclick = () => setDrawer(false);
+$("glist").onclick = e => {
+  if (e.target.closest(".more")) { loadGames(false); return; }
+  const g = e.target.closest(".gitem"); if (g) { setDrawer(false); openGame(g.dataset.key); }
+};
+let qTimer; $("q").oninput = () => { clearTimeout(qTimer); qTimer = setTimeout(() => { query = $("q").value.trim(); loadGames(true); }, 300); };
+for (const [tab, pane] of [["tabDb", "paneDb"], ["tabImport", "paneImport"]]) {
+  $(tab).onclick = () => {
+    for (const [t2, p2] of [["tabDb", "paneDb"], ["tabImport", "paneImport"]]) {
+      $(t2).setAttribute("aria-selected", t2 === tab); $(p2).hidden = t2 !== tab;
+    }
+    $("paneDb").style.display = tab === "tabDb" ? "flex" : "none";
+  };
+}
+$("importBtn").onclick = async () => {
+  $("importErr").textContent = "";
+  try {
+    const r = await importGame($("importText").value, $("importRed").value, $("importBlack").value);
+    if (r.warning) $("importErr").textContent = "Đã nhập đến trước lỗi: " + r.warning;
+    else setDrawer(false);
+    loadGames(true); openGame(r.key);
+  } catch (e) { $("importErr").textContent = e.message; }
+};
+
+document.fonts?.load('700 24px "Noto Serif TC"', "帥將").then(render).catch(() => {});
+addEventListener("hashchange", () => { const k = decodeURIComponent(location.hash.slice(1)); if (k && (!game || k !== game.key)) openGame(k); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", render);
+new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+(async () => {
+  const r = await loadGames(true);
+  const last = decodeURIComponent(location.hash.slice(1)) || store.get("xq-last-game");
+  const first = last || (r && (r.user[0] || r.games[0]) || {}).key;
+  if (first) openGame(first); else { $("gameTitle").textContent = "Chưa có ván nào"; setDrawer(true); }
+})();
+</script>
+</body>
+</html>
