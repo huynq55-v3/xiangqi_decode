@@ -11,29 +11,57 @@ const redScore = (fen, l) => {
   const s = new Board(fen).red ? 1 : -1;
   return l.mate != null ? { mate: s * l.mate } : { cp: s * l.cp };
 };
+const topOf = async (engine, f, depth, opt) =>
+  (new Board(f).legalMoves().length ? (await engine.analyse(f, depth, 1, opt))[0] || null : null);
 
-export async function moveTree(engine, fen, played, depth, opt = {}, master = null, onUpdate = () => {}) {
+export async function extendLine(engine, fen, seedMoves, depth, opt = {}, plies = PLIES) {
+  const moves = [], b = new Board(fen);
+  let pv = seedMoves || [];
+  while (moves.length < plies) {
+    let added = 0;
+    for (const m of pv) {
+      if (moves.length >= plies) break;
+      const [fr, to] = uciToFt(m);
+      if (!b.legal(fr, to)) break;
+      b.push(fr, to);
+      moves.push(m);
+      added++;
+    }
+    if (moves.length >= plies || !added) break;
+    const l = await topOf(engine, b.fen(), depth, opt);
+    if (!l || !l.pv || !l.pv.length) break;
+    pv = l.pv;
+  }
+  return moves;
+}
+
+export async function moveTree(engine, fen, played, depth, opt = {}, master = null, onUpdate = () => {}, plies = PLIES) {
   const lines = [];  // clickable lines: {fen, moves, vn}
-  const top = async f => (new Board(f).legalMoves().length ? (await engine.analyse(f, depth, 1, opt))[0] || null : null);
+  const top = f => topOf(engine, f, depth, opt);
   // first move, then the engine's PV; a short PV is extended from where it stops.
   // known = the root search when `first` is its best move (its PV already starts with `first`)
   async function line(first, known) {
-    const moves = [first];
-    let f = after(fen, first), score = null, l = known, pv = known ? known.pv.slice(1) : null;
-    if (!l) { l = await top(f); if (l) { score = redScore(f, l); pv = l.pv; } }
-    while (l && pv) {
-      for (const m of pv) { if (moves.length >= PLIES) break; moves.push(m); f = after(f, m); }
-      if (moves.length >= PLIES || !pv.length) break;
-      l = await top(f);
-      pv = l ? l.pv : null;
+    let score = null, seed;
+    if (known) {
+      seed = [first, ...known.pv.slice(1)];
+    } else {
+      const f1 = after(fen, first), l = await top(f1);
+      if (!l) {
+        const moves = [first];
+        lines.push({ fen, moves, vn: vnLine(fen, moves, 1) });
+        return { lid: lines.length - 1, score: null };
+      }
+      score = redScore(f1, l);
+      seed = [first, ...l.pv];
     }
+    const moves = await extendLine(engine, fen, seed, depth, opt, plies);
     lines.push({ fen, moves, vn: vnLine(fen, moves, moves.length) });
     return { lid: lines.length - 1, score };
   }
 
   const root = await top(fen);
   const best = root ? root.move : null;
-  const res = { tree: true, mainlines: true, fen, played, best, lines, pending: true };
+  const res = { tree: true, mainlines: true, plies, fen, played, best, lines, pending: true };
   if (best === played) res.playedLine = { ...(await line(played, root)), score: redScore(fen, root) };
   else res.playedLine = await line(played, null);
   onUpdate(res);

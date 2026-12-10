@@ -128,7 +128,8 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
 .prac td { padding: 5px 4px; border-top: 1px solid var(--line); vertical-align: top; }
 .prac td.n { font-family: var(--font-num); text-align: right; white-space: nowrap; }
 .prac .row-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-.prac .tally { color: var(--muted); font-size: 12.5px; margin-top: 10px; }
+.prac .tally { color: var(--muted); font-size: 12.5px; margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.prac .prac-reset { padding: 3px 8px; font-size: 12px; color: var(--ink); }
 .top3 { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .top3 .hint { text-align: center; }
 .t3row { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; text-align: left; width: 100%;
@@ -301,7 +302,7 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
 import { Engine, browserTransport } from "./js/engine.js";
 import { Board } from "./js/board.js";
 import { positionSummary, classify, round, vnLine, expected, moveAccuracy } from "./js/analysis.js";
-import { moveTree } from "./js/tree.js";
+import { moveTree, extendLine, PLIES } from "./js/tree.js";
 import { search, randomGame, getGame, importGame } from "./js/db.js";
 import { kv } from "./js/store.js";
 const CLS = {
@@ -527,8 +528,12 @@ function top3Open(i) {
 
 /* ------------------------------------------------------------ practice: a random position, you move, Pikafish scores it */
 let prac = null;  // {key, ply, fen, red, meta, sel, user, res, lines, ex}
-const PRAC_TALLY = "xq-practice";
+const PRAC_TALLY = "xq-practice", PRAC_PLIES = 16;
 const tally = () => { try { return JSON.parse(store.get(PRAC_TALLY)) || { n: 0, pts: 0 }; } catch { return { n: 0, pts: 0 }; } };
+function resetPracticeTally() {
+  store.set(PRAC_TALLY, JSON.stringify({ n: 0, pts: 0 }));
+  render();
+}
 const clsOf = loss => loss <= 0 ? "best" : loss <= 0.02 ? "excellent" : loss <= 0.05 ? "good" : loss <= 0.10 ? "inaccuracy" : loss <= 0.20 ? "mistake" : "blunder";
 async function startPractice() {
   setDrawer(false);
@@ -570,10 +575,14 @@ async function scorePractice(move) {
                line: a ? a.line : null, fenAfter: a ? a.fen : null };
     };
     if (prac !== P) return;
-    P.res = { top, eBest, user: grade(move, u), master: grade(P.master, ms), best_vn: vnLine(P.fen, top.pv, 8) };
+    const bestMoves = await extendLine(engine, P.fen, top.pv, d, opt, PRAC_PLIES);
+    if (prac !== P) return;
+    const best_vn = vnLine(P.fen, bestMoves, bestMoves.length);
+    const userMoves = u && u.line ? [move, ...u.line.pv].slice(0, PRAC_PLIES) : [move];
+    P.res = { top, eBest, user: grade(move, u), master: grade(P.master, ms), best_vn };
     P.lines = [
-      { fen: P.fen, moves: top.pv, vn: P.res.best_vn },
-      u && u.line ? { fen: P.fen, moves: [move, ...u.line.pv], vn: vnLine(P.fen, [move, ...u.line.pv], 9) } : { fen: P.fen, moves: [move], vn: vnLine(P.fen, [move], 1) },
+      { fen: P.fen, moves: bestMoves.slice(0, best_vn.length), vn: best_vn },
+      { fen: P.fen, moves: userMoves, vn: vnLine(P.fen, userMoves, userMoves.length) },
     ];
     const t = tally(); t.n++; t.pts += P.res.user.pts; store.set(PRAC_TALLY, JSON.stringify(t));
   } catch (e) { P.res = { error: e.message }; }
@@ -582,7 +591,7 @@ async function scorePractice(move) {
 async function explainPractice() {
   const P = prac;
   P.ex = { loading: true }; render();
-  try { P.ex = await treeFor(P.fen, P.user, P.master, ex => { P.ex = ex; if (prac === P) render(); }); }
+  try { P.ex = await treeFor(P.fen, P.user, P.master, ex => { P.ex = ex; if (prac === P) render(); }, PRAC_PLIES); }
   catch (e) { P.ex = { error: "Không tính được: " + e.message }; }
   if (prac === P) render();
 }
@@ -646,7 +655,8 @@ function renderPractice() {
   h += `<div class="row-btns"><button class="btn" id="pracNext" type="button">${r ? "Thế tiếp theo" : "Đổi thế khác"}</button>
     ${r ? `<button class="btn" id="pracGame" type="button">Xem ván gốc</button>` : ""}
     <button class="btn" id="pracExit" type="button">Thoát luyện tập</button></div>
-    <div class="tally">Đã giải ${t.n} thế · điểm trung bình ${t.n ? Math.round(t.pts / t.n) : "–"}/100</div></div>`;
+    <div class="tally"><span>Đã giải ${t.n} thế · điểm trung bình ${t.n ? Math.round(t.pts / t.n) : "–"}/100</span>
+      <button class="btn prac-reset" id="pracReset" type="button" title="Đặt lại điểm số và số thế đã giải về 0"${t.n ? "" : " disabled"}>Đặt lại điểm</button></div></div>`;
   $("detail").innerHTML = h;
   if (vari) $("detail").querySelectorAll(`.mvlink[data-src="${vari.src}"][data-l="${vari.l}"]`).forEach(b => {
     const i = +b.dataset.i; b.classList.toggle("on", i === vari.idx - 1); b.classList.toggle("seen", i < vari.idx - 1);
@@ -781,7 +791,8 @@ function treeHtml(ex) {
       <div class="mchips">${ln.vn.map((x, i) => `<button type="button" class="mvlink ${sideCls(ln.fen, i)}" data-src="ex" data-l="${L.lid}" data-i="${i}">${esc(x)}</button>`).join(" ")}</div></div>`;
   };
   const same = (m, who) => `<p class="hint">${who}</p>`;
-  return `<p class="hint">Mỗi biến: nước đầu rồi các nước tốt nhất của máy (8 nước). Điểm theo phía Đỏ sau nước đầu (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm một nước để xem trên bàn cờ.</p>` +
+  const nPlies = ex.plies || PLIES;
+  return `<p class="hint">Mỗi biến: nước đầu rồi các nước tốt nhất của máy (${nPlies} nước). Điểm theo phía Đỏ sau nước đầu (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm một nước để xem trên bàn cờ.</p>` +
     row(ex.master ? "Nước của bạn" : "Nước đã đi", ex.playedLine) +
     (ex.bestLine ? row("Máy đi", ex.bestLine) : ex.pending ? "" : same(0, "Máy cũng chọn nước này.")) +
     (!ex.master ? "" : ex.masterLine ? row("Kỳ thủ đã đi", ex.masterLine)
@@ -805,15 +816,15 @@ async function explainMove() {
   catch (e) { explainCache[k] = { error: "Không tính được: " + e.message }; }
   if (game && explainKey() === k) renderDetail();
 }
-const TREE_VERSION = 6, TREE_DEPTH = 18;  // one main line per move: a deeper search, still only a few engine calls
-async function treeFor(fen, move, master, onUpdate) {
-  const ck = `tree${TREE_VERSION}:${fen}|${move}|${TREE_DEPTH}|${master || ""}`;
+const TREE_VERSION = 7, TREE_DEPTH = 18;  // one main line per move: a deeper search, still only a few engine calls
+async function treeFor(fen, move, master, onUpdate, plies = PLIES) {
+  const ck = `tree${TREE_VERSION}:${fen}|${move}|${TREE_DEPTH}|${plies}|${master || ""}`;
   let res = await kv.get(ck);
   if (res) return res;
   await engineReady();
   const paused = current; current = null;  // the game analysis waits: the tree gets the whole engine
   try {
-    res = await moveTree(engine, fen, move, TREE_DEPTH, { priority: true, threads: analysisThreads }, master, onUpdate);
+    res = await moveTree(engine, fen, move, TREE_DEPTH, { priority: true, threads: analysisThreads }, master, onUpdate, plies);
     kv.set(ck, res);
   } finally {
     if (paused && game && !prac && `${game.key}|${+$("depth").value}` === paused) analyse();
@@ -971,6 +982,7 @@ $("detail").onclick = e => {
   if (e.target.id === "pracExplain") return explainPractice();
   if (e.target.id === "pracNext") return startPractice();
   if (e.target.id === "pracGame") return practiceToGame();
+  if (e.target.id === "pracReset") return resetPracticeTally();
   if (e.target.id === "pracExit") { prac = null; vari = null; flipped = false; if (game) openGame(game.key); return; }
   const b = e.target.closest(".mvlink"); if (b) openVar(b.dataset.src, b.dataset.l, b.dataset.i);
 };

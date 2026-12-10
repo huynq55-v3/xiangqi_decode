@@ -77,7 +77,7 @@ export class Engine {
       if (!m || m[5]) return;  // skip fail-high / fail-low updates
       const v = +m[4], pv = m[9].trim().split(/\s+/);
       lines[+m[2]] = {
-        move: pv[0], pv: pv.slice(0, 12), depth: +m[1],
+        move: pv[0], pv: pv.slice(0, 24), depth: +m[1],
         cp: m[3] === "cp" ? v : null, mate: m[3] === "mate" ? v : null,
         wdl: m[6] ? [+m[6], +m[7], +m[8]] : null,
       };
