@@ -496,7 +496,7 @@ export class Explainer {
   async explain(fen, move, best = null, cls = null, ref = null) {
     this.reg = [];
     const b = new Board(fen), red = b.red, [f, t] = uciToFt(move), a = fenOf(b, f, t), after = a.fen();
-    const res = { side: SIDE(red), move, vn: vnNotation(b, f, t), cls, facts: this.immediate(fen, move), threat: await this.threat(after, red) };
+    const res = { side: SIDE(red), move, vn: this.seq(fen, [move], 1)[0], cls, facts: this.immediate(fen, move), threat: await this.threat(after, red) };
     const bad = ["inaccuracy", "mistake", "blunder"].includes(cls);
     if (!bad) {
       res.offers = await this.offers(fen, move);

@@ -504,7 +504,7 @@ async function explainMove() {
   const k = explainKey(), g = game, i = ply - 1, d = +$("depth").value;
   explainCache[k] = { loading: true }; renderDetail();
   try {
-    const fen = g.fens[i], move = g.moves[i], ck = `explain:${fen}|${move}|${d}`;
+    const fen = g.fens[i], move = g.moves[i], ck = `explain2:${fen}|${move}|${d}`;
     let res = await kv.get(ck);
     if (!res) {
       await engineReady();
