@@ -16,7 +16,7 @@ const SIDE = red => (red ? "Đỏ" : "Đen");
 
 // bump when the explanation output changes: saved explanations are keyed by it, so results written by an
 // older (browser-cached) copy of this file are never shown by a newer one
-export const EXPLAIN_VERSION = 5;
+export const EXPLAIN_VERSION = 6;
 
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
@@ -669,9 +669,9 @@ function renderVerdict(r, v, me, opp) {
     if (bt.reply_vn) s += bt.forced ? ` thì ${opp} gần như buộc phải đáp ${bt.reply_vn}.` : ` thì cách đáp tốt nhất của ${opp} là ${bt.reply_vn}.`;
     else s += ".";
     const fx = bt.fix;
-    if (fx) {
-      s += fx.protectors && fx.protectors.length ? ` ${fx.guard} đã có ${join(fx.protectors)} bảo vệ nên ${fx.defender} rảnh tay` : ` ${fx.defender} không còn phải gánh hai việc`;
-      s += `, và ${opp} không ăn được ${fx.taken}: ${fx.pm_vn} sẽ bị ${fx.recapture_vn} ăn lại.`;
+    if (fx) {  // what the better move fixes, said of its own position (no moves borrowed from the played line)
+      s += fx.protectors && fx.protectors.length ? ` ${fx.guard} đứng ở chỗ có ${join(fx.protectors)} bảo vệ nên ${fx.defender} rảnh tay giữ ${fx.taken}.`
+        : ` ${fx.defender} không còn phải gánh hai việc, giữ được ${fx.taken}.`;
     }
     if (bt.alt) s += ` Nếu ${opp} ${bt.alt.reason} ${bt.alt.vn} thì sau ${bt.alt.ref_vn.join(" ")}, ${bt.alt.outcome}.`;
     s += ` Diễn biến ${bt.line_vn.join(" ")}`;
