@@ -16,7 +16,7 @@ const SIDE = red => (red ? "Đỏ" : "Đen");
 
 // bump when the explanation output changes: saved explanations are keyed by it, so results written by an
 // older (browser-cached) copy of this file are never shown by a newer one
-export const EXPLAIN_VERSION = 4;
+export const EXPLAIN_VERSION = 5;
 
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
@@ -386,6 +386,25 @@ export class Explainer {
     return res;
   }
 
+  // The punishing move captures on pt and nobody can take back safely: every recapturer is also the only
+  // guard of another piece (an overloaded defender). -> record or null
+  overload(fenAfter, pm) {
+    const a = new Board(fenAfter), [pf, pt] = uciToFt(pm);
+    if (a.sq[pt] === null) return null;
+    const x = fenOf(a, pf, pt), recs = capturers(x, pt, x.red);
+    if (!recs.length) return null;
+    let found = null;
+    for (const d of recs) {
+      const y = fenOf(x, d, pt);
+      const guards = pieces(y, x.red).filter(s => s !== pt && hangingValue(y, s) >= 2 && hangingValue(x, s) < 2);
+      if (!guards.length) return null;  // this one can take back safely
+      if (!found) found = [d, guards];
+    }
+    const [d, guards] = found;
+    return { defender: label(x, d), d_sq: d, guards: guards.map(s => label(x, s)), guard_sqs: guards,
+             taken: label(a, pt), recapture_vn: this.seq(fenAfter, [pm, sqName(d) + sqName(pt)], 2)[1] };
+  }
+
   // Pieces the move leaves capturable: for each capture, Pikafish's answer and what it leads to.
   async offers(fen, move) {
     const b = new Board(fen), red = b.red, [f, t] = uciToFt(move), a = fenOf(b, f, t);
@@ -441,6 +460,7 @@ export class Explainer {
     // 2. the punishing reply: its own effects and threat
     const pm = punishLine.move, [pf, pt] = uciToFt(pm), ap = fenOf(a, pf, pt);
     v.punish = { vn: this.seq(after, [pm], 1)[0], facts: this.immediate(after, pm), threat: await this.threat(ap.fen(), !red), line_vn: this.seq(after, punishLine.pv, 8) };
+    v.punish.overload = this.overload(after, pm);
     const th = v.punish.threat;
     if (!v.punish.facts.length && th) v.punish.why_not = await this.whyNotDirect(after, pm, th.line[0]);
     const o = outcome(after, punishLine, 12);
@@ -472,7 +492,8 @@ export class Explainer {
         if (eReply - ePass >= THREAT_GAIN) {
           const beforeKeys = new Set(predicates(b).map(p => p.key));
           const fresh = predicates(a).filter(p => !beforeKeys.has(p.key) && p.good_for !== red).map(p => p.text);
-          const undefended = pieces(a, red).filter(s => s !== t && up(a.sq[s]) !== "K" && b.attacked(s, red) && !a.attacked(s, red)).map(s => label(a, s));
+          const undefended = pieces(a, red).filter(s => s !== t && up(a.sq[s]) !== "K" && b.attacked(s, red) && !a.attacked(s, red)
+            && ap.attacked(s, !red)).map(s => label(a, s));  // only if the opponent actually goes for it
           v.allowed = { new: fresh.slice(0, 3), undefended: undefended.slice(0, 3) };
         }
       }
@@ -494,6 +515,25 @@ export class Explainer {
       else {
         const [end] = play(fen, bl[0].pv.slice(0, 8));
         bt_.leaf = (await this.leaf(end.fen(), red)).important.map(x => x.text);
+      }
+      const ov = v.punish.overload;
+      if (ov && bb.legal(pf, pt) && bb.sq[pt] !== null) {
+        // with the better move the defender is free: the same capture can be taken back
+        const x2 = fenOf(bb, pf, pt);
+        for (const d of capturers(x2, pt, x2.red)) {
+          const y2 = fenOf(x2, d, pt);
+          if (pieces(y2, x2.red).some(s => s !== pt && hangingValue(y2, s) >= 2 && hangingValue(x2, s) < 2)) continue;
+          const toks = this.seq(fen, [best, pm, sqName(d) + sqName(pt)], 3);
+          const fix = { pm_vn: toks[1], recapture_vn: toks[2], taken: label(bb, pt), defender: label(x2, d) };
+          if (ov.guard_sqs.includes(t) && bf === f) {  // the guarded piece moved: who protects it now?
+            const z = bb.copy();
+            z.sq[bt] = red ? "p" : "P";
+            fix.guard = label(bb, bt);
+            fix.protectors = capturers(z, bt, red).filter(s => s !== d).map(s => label(bb, s));
+          }
+          bt_.fix = fix;
+          break;
+        }
       }
       v.better = bt_;
     }
@@ -601,6 +641,8 @@ function renderVerdict(r, v, me, opp) {
   if (st.length === 1 && st[0].takes && p.facts.join(" ").includes(`tấn công ${st[0].takes}`)) th = null;  // already said
   if (th && th.text) s += `${lead} ${threatPhrase(th, after1(th.text, opp))}`;
   s += ".";
+  const ov = p.overload;
+  if (ov) s += ` ${me} không ăn lại được: ${ov.defender} vừa phải giữ ${ov.taken} vừa phải giữ ${join(ov.guards)}, nếu ăn lại bằng ${ov.recapture_vn} thì ${join(ov.guards)} mất chỗ dựa.`;
   if (p.why_not) s += " " + whyNotText(p.why_not, opp, me, p.vn);
   if (v.retreat) s += ` Cách đáp tốt nhất của ${me} lại là lui quân về (${v.retreat.vn}): ${r.vn} chỉ làm mất thời gian, ${opp} được đi thêm ${p.vn} miễn phí.`;
   const al = v.allowed;
@@ -626,6 +668,11 @@ function renderVerdict(r, v, me, opp) {
     if (bth && (bth.outcome.net >= 1 || bth.outcome.mate_in)) s += `, dọa ${threatPhrase(bth, after1(bth.text, me))}`;
     if (bt.reply_vn) s += bt.forced ? ` thì ${opp} gần như buộc phải đáp ${bt.reply_vn}.` : ` thì cách đáp tốt nhất của ${opp} là ${bt.reply_vn}.`;
     else s += ".";
+    const fx = bt.fix;
+    if (fx) {
+      s += fx.protectors && fx.protectors.length ? ` ${fx.guard} đã có ${join(fx.protectors)} bảo vệ nên ${fx.defender} rảnh tay` : ` ${fx.defender} không còn phải gánh hai việc`;
+      s += `, và ${opp} không ăn được ${fx.taken}: ${fx.pm_vn} sẽ bị ${fx.recapture_vn} ăn lại.`;
+    }
     if (bt.alt) s += ` Nếu ${opp} ${bt.alt.reason} ${bt.alt.vn} thì sau ${bt.alt.ref_vn.join(" ")}, ${bt.alt.outcome}.`;
     s += ` Diễn biến ${bt.line_vn.join(" ")}`;
     if (bt.outcome) s += `: ${bt.outcome}`;
