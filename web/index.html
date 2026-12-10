@@ -355,9 +355,10 @@ function boardSvg(fen, lastMove, cls, arrows) {
   }
   g += `<text x="${M + 2 * S}" y="${M + 4.5 * S}" font-family="var(--font-piece)" font-size="26" fill="var(--grid)" text-anchor="middle" dominant-baseline="central" opacity=".8">楚 河</text>
         <text x="${M + 6 * S}" y="${M + 4.5 * S}" font-family="var(--font-piece)" font-size="26" fill="var(--grid)" text-anchor="middle" dominant-baseline="central" opacity=".8">漢 界</text>`;
-  // file numbers: Black's 1..9 along the top (from Black's right), Red's along the bottom
+  // file numbers, each side counted from its own right: the far side reads 1..9, the near side 9..1 (left to
+  // right), whichever colour sits at the bottom
   for (let c = 0; c < 9; c++) {
-    const top = flipped ? 9 - c : c + 1, bottom = flipped ? c + 1 : 9 - c;
+    const top = c + 1, bottom = 9 - c;
     g += `<text x="${M + c * S}" y="${M - 31}" font-size="11" fill="var(--grid)" text-anchor="middle" font-family="var(--font-num)">${top}</text>`;
     g += `<text x="${M + c * S}" y="${M + 9 * S + 37}" font-size="11" fill="var(--grid)" text-anchor="middle" font-family="var(--font-num)">${bottom}</text>`;
   }
