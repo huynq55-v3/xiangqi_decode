@@ -72,6 +72,7 @@ header.top h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: .0
 .seal { width: 28px; height: 28px; border-radius: 6px; background: var(--lacquer); color: #fff; display: grid; place-items: center;
   font-family: var(--font-piece); font-size: 17px; font-weight: 700; }
 header.top .btn { flex-shrink: 0; }
+@media (max-width: 440px) { header.top h1 .name { display: none; } }
 @media (max-width: 560px) { #randomTop .lbl, #practiceTop .lbl { display: none; } header.top { flex-wrap: nowrap; gap: 8px; } header.top h1 { font-size: 17px; white-space: nowrap; } }
 .game-title { color: var(--muted); min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; font-weight: 500; }
@@ -215,7 +216,7 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
 </head>
 <body>
 <header class="top">
-  <h1><span class="seal">帥</span>Giải Mã Cờ Tướng</h1>
+  <h1><span class="seal">帥</span><span class="name">Giải Mã Cờ Tướng</span></h1>
   <span class="game-title" id="gameTitle">Đang tải…</span>
   <button class="btn" id="practiceTop" type="button" title="Một thế cờ bất kỳ trong kho: bạn đi, máy chấm điểm"><span aria-hidden="true">🎯</span><span class="lbl"> Luyện tập</span></button>
   <button class="btn" id="randomTop" type="button" title="Mở một ván cao thủ bất kỳ"><span aria-hidden="true">🎲</span><span class="lbl"> Ván ngẫu nhiên</span></button>
