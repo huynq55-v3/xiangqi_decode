@@ -16,7 +16,7 @@ const SIDE = red => (red ? "Đỏ" : "Đen");
 
 // bump when the explanation output changes: saved explanations are keyed by it, so results written by an
 // older (browser-cached) copy of this file are never shown by a newer one
-export const EXPLAIN_VERSION = 6;
+export const EXPLAIN_VERSION = 7;
 
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
@@ -499,42 +499,9 @@ export class Explainer {
       }
     }
 
-    // 4. the better move on its own terms (never borrowing moves from the played line)
+    // 4. the better move: just its line (the explanation is about why the played move is wrong)
     if (best !== move && bl.length) {
-      const bb = fenOf(b, bf, bt), r2 = await this.replies(bb.fen(), 1), bo = outcome(fen, bl[0], 10);
-      const bt_ = { facts: this.immediate(fen, best), threat: await this.threat(bb.fen(), red), line_vn: this.seq(fen, bl[0].pv, 8), e: v.best_e };
-      if (bt_.line_vn.length > 1) bt_.reply_vn = bt_.line_vn[1];  // the reply of the best line itself
-      if (r2 && bl[0].pv.length > 1 && r2.best === bl[0].pv[1]) bt_.forced = r2.forced;
-      if (r2) {
-        const alt = (r2.alts || []).find(x => bl[0].pv.length < 2 || x.move !== bl[0].pv[1]);
-        const ao = alt && alt.outcome;
-        if (alt && alt.refutation_vn && ao && (ao.net <= -1 || ao.mated_in))
-          bt_.alt = { vn: alt.vn, ref_vn: alt.refutation_vn.slice(1, 4), reason: { "ăn quân": "tham ăn quân bằng", "chiếu": "chiếu bằng" }[alt.why] || "đi", outcome: outcomeText(ao, SIDE(!red)) };
-      }
-      if (bo.net >= 1 || bo.mate_in) bt_.outcome = outcomeText(bo, SIDE(red));
-      else {
-        const [end] = play(fen, bl[0].pv.slice(0, 8));
-        bt_.leaf = (await this.leaf(end.fen(), red)).important.map(x => x.text);
-      }
-      const ov = v.punish.overload;
-      if (ov && bb.legal(pf, pt) && bb.sq[pt] !== null) {
-        // with the better move the defender is free: the same capture can be taken back
-        const x2 = fenOf(bb, pf, pt);
-        for (const d of capturers(x2, pt, x2.red)) {
-          const y2 = fenOf(x2, d, pt);
-          if (pieces(y2, x2.red).some(s => s !== pt && hangingValue(y2, s) >= 2 && hangingValue(x2, s) < 2)) continue;
-          const toks = this.seq(fen, [best, pm, sqName(d) + sqName(pt)], 3);
-          const fix = { pm_vn: toks[1], recapture_vn: toks[2], taken: label(bb, pt), defender: label(x2, d) };
-          if (ov.guard_sqs.includes(t) && bf === f) {  // the guarded piece moved: who protects it now?
-            const z = bb.copy();
-            z.sq[bt] = red ? "p" : "P";
-            fix.guard = label(bb, bt);
-            fix.protectors = capturers(z, bt, red).filter(s => s !== d).map(s => label(bb, s));
-          }
-          bt_.fix = fix;
-          break;
-        }
-      }
+      const bt_ = { line_vn: this.seq(fen, bl[0].pv, 8), e: v.best_e };
       v.better = bt_;
     }
     return v;
@@ -662,24 +629,7 @@ function renderVerdict(r, v, me, opp) {
   paras.push(s);
 
   const bt = v.better;
-  if (bt) {
-    s = `Còn nếu ${me} đi ${v.best_vn}` + (bt.facts.length ? ` (${join(bt.facts)})` : "");
-    const bth = bt.threat;
-    if (bth && (bth.outcome.net >= 1 || bth.outcome.mate_in)) s += `, dọa ${threatPhrase(bth, after1(bth.text, me))}`;
-    if (bt.reply_vn) s += bt.forced ? ` thì ${opp} gần như buộc phải đáp ${bt.reply_vn}.` : ` thì cách đáp tốt nhất của ${opp} là ${bt.reply_vn}.`;
-    else s += ".";
-    const fx = bt.fix;
-    if (fx) {  // what the better move fixes, said of its own position (no moves borrowed from the played line)
-      s += fx.protectors && fx.protectors.length ? ` ${fx.guard} đứng ở chỗ có ${join(fx.protectors)} bảo vệ nên ${fx.defender} rảnh tay giữ ${fx.taken}.`
-        : ` ${fx.defender} không còn phải gánh hai việc, giữ được ${fx.taken}.`;
-    }
-    if (bt.alt) s += ` Nếu ${opp} ${bt.alt.reason} ${bt.alt.vn} thì sau ${bt.alt.ref_vn.join(" ")}, ${bt.alt.outcome}.`;
-    s += ` Diễn biến ${bt.line_vn.join(" ")}`;
-    if (bt.outcome) s += `: ${bt.outcome}`;
-    else if (bt.leaf && bt.leaf.length) s += `; khi đó ${join(bt.leaf)}`;
-    s += `. ${me} giữ khoảng ${pct(bt.e)}% cơ hội, so với ${pct(v.played_e)}% sau ${r.vn}.`;
-    paras.push(s);
-  }
+  if (bt) paras.push(`Nước đúng: ${bt.line_vn.join(" ")} (${me} giữ khoảng ${pct(bt.e)}% cơ hội, so với ${pct(v.played_e)}% sau ${r.vn}).`);
   if (v.best_line_vn && !bt) paras.push(`Máy tính đề nghị: ${v.best_line_vn.join(" ")}.`);
   return paras;
 }
