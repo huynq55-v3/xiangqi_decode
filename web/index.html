@@ -109,9 +109,9 @@ main > .coach, main > .review { position: sticky; top: 12px; max-height: calc(10
 .controls { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; align-items: center; }
 .controls .btn { min-width: 44px; }
 .btn[aria-pressed="true"] { background: var(--lacquer); border-color: var(--lacquer); color: #fff; }
-/* practice mode: hide everything that would give the answer away */
+/* practice mode: hide game-review chrome */
 body.practicing .review, body.practicing .evalbar, body.practicing #bFirst, body.practicing #bPrev, body.practicing #bNext,
-body.practicing #bLast, body.practicing .toggle, body.practicing #bTop3, body.practicing #top3 { display: none !important; }
+body.practicing #bLast, body.practicing .toggle { display: none !important; }
 body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px) minmax(0, .35fr); }
 @media (max-width: 1240px) { body.practicing main { grid-template-columns: minmax(0, 580px) minmax(0, 1fr); } }
 @media (max-width: 1000px) { body.practicing main { grid-template-columns: minmax(0, 1fr); } }
@@ -438,7 +438,10 @@ function playMoves(fen, moves) {
   return rows.join("/") + (red ? " w" : " b");
 }
 function lineOf(src, l) {
-  if (prac) return src === "ex" ? prac.ex && prac.ex.lines && prac.ex.lines[+l] : src === "pr" ? prac.lines[+l] : null;
+  if (prac) return src === "ex" ? prac.ex && prac.ex.lines && prac.ex.lines[+l]
+    : src === "pr" ? prac.lines[+l]
+    : src === "custom" ? prac.custom && prac.custom[+l]
+    : null;
   if (src === "ex") { const ex = explainCache[explainKey()]; return ex && ex.lines && ex.lines[+l]; }
   if (src === "eng") { const p = pos(ply); return p && p.lines[0] && { fen: game.fens[ply], moves: p.lines[0].pv, vn: p.lines[0].vn }; }
   if (src === "best") { const p = pos(ply - 1); return p && p.lines[0] && { fen: game.fens[ply - 1], moves: p.lines[0].pv, vn: p.lines[0].vn }; }
@@ -451,6 +454,7 @@ function openVar(src, l, i) {
   const line = lineOf(src, l);
   if (!line) return;
   const vn = line.vn || null;
+  if (prac) prac.sel = null;
   vari = { fen: line.fen, moves: line.moves, idx: +i + 1, vn, src, l };
   render();
 }
@@ -460,13 +464,13 @@ function renderVar() {
   const { moves, idx } = vari;
   const names = vari.vn || moves.map(m => m);
   bar.hidden = false;
-  bar.innerHTML = `<span class="lbl">Đang xem biến</span><span class="seq">${names.slice(0, moves.length).map((x, i) =>
-      `<button type="button" class="mvlink ${sideCls(vari.fen, i)}${i === idx - 1 ? " on" : i < idx ? " seen" : ""}" data-vi="${i + 1}">${esc(x)}</button>`).join("")}</span>
+  bar.innerHTML = `<span class="lbl">${vari.src === "custom" ? "Biến tự tạo" : "Đang xem biến"}</span><span class="seq">${names.slice(0, moves.length).map((x, i) =>
+      `<button type="button" class="mvlink ${sideCls(vari.fen, i)}${i === idx - 1 ? " on" : i < idx ? " seen" : ""}" data-vi="${i + 1}">${esc(x)}</button>`).join("")}${vari.pending ? ` <span class="hint">Đang tính biến…</span>` : ""}</span>
     <span class="ctl"><button class="btn" type="button" data-vi="${idx - 1}" aria-label="Lùi trong biến">◀</button>
     <button class="btn" type="button" data-vi="${idx + 1}" aria-label="Tiến trong biến">▶</button>
-    <button class="btn" type="button" id="varExit">Quay lại ván (Esc)</button></span>`;
+    <button class="btn" type="button" id="varExit">${prac ? "Quay lại thế cờ (Esc)" : "Quay lại ván (Esc)"}</button></span>`;
 }
-function stepVar(i) { if (!vari) return; vari.idx = Math.max(0, Math.min(vari.moves.length, i)); render(); }
+function stepVar(i) { if (!vari) return; if (prac) prac.sel = null; vari.idx = Math.max(0, Math.min(vari.moves.length, i)); render(); }
 
 /* ------------------------------------------------------------ top 3 moves of the position on the board */
 let top3On = false;
@@ -518,11 +522,20 @@ function renderTop3(fen) {
         <span class="sc" style="color:${c}">${fmtScore(l)} · ${Math.round(expected(l) * 100)}%</span></button>`;
     }).join("");
 }
+function currentFen() {
+  if (vari) return fullFen(playMoves(vari.fen, vari.moves.slice(0, vari.idx)));
+  if (prac) return fullFen(prac.user ? playMoves(prac.fen, [prac.user]) : prac.fen);
+  return game ? fullFen(game.fens[ply]) : null;
+}
 function top3Open(i) {
-  const fen = fullFen(vari ? playMoves(vari.fen, vari.moves.slice(0, vari.idx)) : game.fens[ply]);
+  const fen = currentFen();
+  if (!fen) return;
   const l = (top3Cache.get(fen) || {}).lines?.[i];
   if (!l) return;
-  vari = { fen, moves: l.pv, idx: 1, vn: vnLine(fen, l.pv, l.pv.length), src: "top3", l: i };
+  if (prac) prac.sel = null;
+  const moves = prac ? l.pv.slice(0, PRAC_PLIES) : l.pv;
+  const vn = vnLine(fen, moves, moves.length);
+  vari = { fen, moves: moves.slice(0, vn.length), idx: 1, vn, src: "top3", l: i };
   render();
 }
 
@@ -545,8 +558,9 @@ async function startPractice() {
     const ply0 = 12 + Math.floor(Math.random() * (g.moves.length - 16));
     const fen = g.fens[ply0], b = new Board(fen);
     if (!b.legalMoves().length) continue;
-    prac = { key, ply: ply0, fen, red: b.red, meta: g.meta, master: g.moves[ply0], masterVn: g.vn[ply0], prev: g.moves[ply0 - 1], prevVn: g.vn[ply0 - 1], sel: null, user: null, res: null, lines: [], ex: null };
+    prac = { key, ply: ply0, fen, red: b.red, meta: g.meta, master: g.moves[ply0], masterVn: g.vn[ply0], prev: g.moves[ply0 - 1], prevVn: g.vn[ply0 - 1], sel: null, user: null, res: null, lines: [], ex: null, custom: [] };
     vari = null; flipped = !b.red; top3On = false;
+    $("bTop3").setAttribute("aria-pressed", false);
     $("gameTitle").textContent = "Luyện tập: tìm nước tốt nhất";
     render();
     return;
@@ -595,15 +609,75 @@ async function explainPractice() {
   catch (e) { P.ex = { error: "Không tính được: " + e.message }; }
   if (prac === P) render();
 }
+async function branchPractice(mv) {
+  const P = prac;
+  if (!P) return;
+  if (vari && !vari.pending && vari.moves[vari.idx] === mv) {
+    vari.idx++;
+    render();
+    return;
+  }
+  const baseFen = vari ? vari.fen : P.fen;
+  const prefix = vari ? vari.moves.slice(0, vari.idx) : (P.user ? [P.user] : []);
+  const curFen = fullFen(playMoves(baseFen, prefix));
+  const branchVn = vnLine(curFen, [mv], 1)[0] || mv;
+  const seedMoves = [...prefix, mv];
+  const rec = {
+    fen: baseFen, moves: seedMoves, vn: vnLine(baseFen, seedMoves, seedMoves.length),
+    branchVn, score: null, terminal: false, pending: true, error: null,
+  };
+  const cid = P.custom.push(rec) - 1;
+  vari = { fen: rec.fen, moves: rec.moves, idx: seedMoves.length, vn: rec.vn, src: "custom", l: cid, pending: true };
+  render();
+  try {
+    await engineReady();
+    const afterFen = fullFen(playMoves(curFen, [mv]));
+    const d = Math.max(12, +$("depth").value), opt = { priority: true, threads: analysisThreads };
+    if (!new Board(afterFen).legalMoves().length) {
+      rec.terminal = true;
+    } else {
+      const l = (await engine.analyse(afterFen, d, 1, opt))[0];
+      if (prac !== P || P.custom[cid] !== rec) return;
+      if (l) {
+        const s = new Board(afterFen).red ? 1 : -1;
+        rec.score = l.mate != null ? { mate: s * l.mate } : { cp: s * l.cp };
+        const tail = await extendLine(engine, curFen, [mv, ...l.pv], d, opt, PRAC_PLIES);
+        if (prac !== P || P.custom[cid] !== rec) return;
+        const fullMoves = [...prefix, ...tail];
+        const fullVn = vnLine(baseFen, fullMoves, fullMoves.length);
+        rec.moves = fullMoves.slice(0, fullVn.length);
+        rec.vn = fullVn;
+      }
+    }
+  } catch (e) {
+    rec.error = e.message;
+  }
+  rec.pending = false;
+  if (prac !== P || P.custom[cid] !== rec) return;
+  if (vari && vari.src === "custom" && vari.l === cid) {
+    vari.moves = rec.moves;
+    vari.vn = rec.vn;
+    vari.idx = Math.min(vari.idx, vari.moves.length);
+    vari.pending = false;
+  }
+  render();
+}
 function practiceClick(ev) {
   const P = prac;
-  if (!P || P.user || vari) return;
+  if (!P) return;
+  if (!vari && P.user && P.res && P.res.pending) return;
   const svg = $("board").querySelector("svg"), rc = svg.getBoundingClientRect();
   let c = Math.round(((ev.clientX - rc.left) / rc.width * W - M) / S), r = Math.round(((ev.clientY - rc.top) / rc.height * H - M) / S);
   if (c < 0 || c > 8 || r < 0 || r > 9) return;
   if (flipped) { r = 9 - r; c = 8 - c; }
-  const sq = r * 9 + c, b = new Board(P.fen), p = b.sq[sq];
-  if (P.sel != null && b.legal(P.sel, sq)) { scorePractice(sqNameOf(P.sel) + sqNameOf(sq)); P.sel = null; return; }
+  const sq = r * 9 + c, b = new Board(currentFen()), p = b.sq[sq];
+  if (P.sel != null && b.legal(P.sel, sq)) {
+    const mv = sqNameOf(P.sel) + sqNameOf(sq);
+    P.sel = null;
+    if (!P.user && !vari) scorePractice(mv);
+    else branchPractice(mv);
+    return;
+  }
   P.sel = p && (p === p.toUpperCase()) === b.red ? sq : null;
   render();
 }
@@ -613,30 +687,40 @@ function renderPractice() {
   const P = prac, side = P.red ? "Đỏ" : "Đen";
   renderVar();
   let fen = P.fen, last = P.prev, arrows = [], extra = "";
+  const r = P.res;
   if (vari) {
-    fen = playMoves(vari.fen, vari.moves.slice(0, vari.idx)); last = vari.idx ? vari.moves[vari.idx - 1] : null;
+    fen = playMoves(vari.fen, vari.moves.slice(0, vari.idx));
+    last = vari.idx ? vari.moves[vari.idx - 1] : null;
+    if (vari.idx < vari.moves.length) arrows.push({ move: vari.moves[vari.idx], color: "var(--c-good)", kind: "good" });
   } else if (P.user) {
-    fen = playMoves(P.fen, [P.user]); last = P.user;
-    const r = P.res;
+    fen = playMoves(P.fen, [P.user]);
+    last = P.user;
     if (r && r.top && r.top.move !== P.user) arrows.push({ move: r.top.move, color: "var(--c-best)", kind: "best" });
-  } else if (P.sel != null) {
-    const b = new Board(P.fen), [x, y] = xy(P.sel);
-    extra += `<circle cx="${x}" cy="${y}" r="25" fill="none" stroke="var(--c-good)" stroke-width="4"/>`;
-    for (let t = 0; t < 90; t++) if (b.legal(P.sel, t)) {
-      const [tx, ty] = xy(t);
-      extra += b.sq[t] ? `<circle cx="${tx}" cy="${ty}" r="25" fill="none" stroke="var(--c-good)" stroke-width="3" stroke-dasharray="5 4"/>`
-                       : `<circle cx="${tx}" cy="${ty}" r="8" fill="var(--c-good)" opacity=".75"/>`;
+  }
+  const canMove = !!(vari || !P.user || !(r && r.pending));
+  if (canMove && P.sel != null) {
+    const b = new Board(fullFen(fen)), p = b.sq[P.sel];
+    if (p && (p === p.toUpperCase()) === b.red) {
+      const [x, y] = xy(P.sel);
+      extra += `<circle cx="${x}" cy="${y}" r="25" fill="none" stroke="var(--c-good)" stroke-width="4"/>`;
+      for (let t = 0; t < 90; t++) if (b.legal(P.sel, t)) {
+        const [tx, ty] = xy(t);
+        extra += b.sq[t] ? `<circle cx="${tx}" cy="${ty}" r="25" fill="none" stroke="var(--c-good)" stroke-width="3" stroke-dasharray="5 4"/>`
+                         : `<circle cx="${tx}" cy="${ty}" r="8" fill="var(--c-good)" opacity=".75"/>`;
+      }
+    } else {
+      P.sel = null;
     }
   }
-  const cls = !vari && P.res && P.res.user ? P.res.user.cls : null;
-  $("board").innerHTML = resolveVars(boardSvg(fen, last, cls, arrows).replace("</svg>", extra + "</svg>"));
-  $("board").classList.toggle("pickable", !P.user && !vari);
+  const cls = !vari && r && r.user ? r.user.cls : null;
+  $("board").innerHTML = resolveVars(boardSvg(fen, last, cls, top3On ? top3Arrows(fen) : arrows).replace("</svg>", extra + "</svg>"));
+  $("board").classList.toggle("pickable", canMove);
+  renderTop3(fen);
 
   const t = tally(), m = P.meta;
   const prevChip = `<span class="mvlink ${P.red ? "mv-b" : "mv-r"}" style="cursor:default">${esc(P.prevVn)}</span>`;
   let h = `<div class="prac"><div class="task">${P.red ? "Đen" : "Đỏ"} vừa đi ${prevChip}. ${side} đi, bạn chọn nước nào?</div>
     <div class="sub">Thế cờ lấy từ ván ${esc(m.red)} – ${esc(m.black)}${m.date ? " (" + esc(m.date.slice(0, 4)) + ")" : ""}, sau nước ${P.ply}. Bấm vào quân rồi bấm ô muốn đi.</div>`;
-  const r = P.res;
   if (r && r.pending) h += `<p class="hint">Pikafish đang chấm nước ${esc(vnLine(P.fen, [P.user], 1)[0])}…</p>`;
   else if (r && r.error) h += `<p class="err">${esc(r.error)}</p>`;
   else if (r) {
@@ -647,10 +731,23 @@ function renderPractice() {
         <tr><td>Máy chọn</td><td><button type="button" class="mvlink ${sideCls(P.fen, 0)}" data-src="pr" data-l="0" data-i="0">${esc(r.best_vn[0])}</button></td><td class="n">${evalOf(r.top)} · ${Math.round(r.eBest * 100)}%</td></tr>
         <tr><td>Kỳ thủ đã đi</td><td><b class="num">${esc(ms.vn)}</b> <span style="color:${CLS[ms.cls].color}">${CLS[ms.cls].sym}</span></td><td class="n">${ms.pts} điểm</td></tr>
       </table>
-      <div class="sub">Bấm vào nước để xem trên bàn cờ. Biến của máy: ${linkify(r.best_vn, "pr", 0)}</div>`;
+      <div class="sub">Bấm vào nước để xem, hoặc đi trực tiếp trên bàn cờ để thử biến mới. Biến của máy: ${linkify(r.best_vn, "pr", 0)}</div>`;
     {
       h += `<div class="explain" id="explain">${P.ex ? explainHtml(P.ex) : `<button class="btn" id="pracExplain" type="button">Xem các biến</button>`}</div>`;
     }
+  }
+  if (P.custom && P.custom.length) {
+    h += `<div class="explain" id="customVars"><div class="mhead" style="justify-content:space-between"><span class="ttl">Biến bạn thử (${P.custom.length})</span><button class="btn prac-reset" id="pracClearVars" type="button">Xoá biến thử</button></div>`;
+    P.custom.forEach((cv, i) => {
+      const st = cv.pending ? `<span class="hint">Đang tính…</span>`
+        : cv.error ? `<span class="err">${esc(cv.error)}</span>`
+        : cv.terminal ? `<span class="hint">Hết cờ</span>`
+        : cv.score ? `<span class="tsc" style="color:${redGood(cv.score) ? "var(--piece-red)" : "var(--ink)"}">${redFmt(cv.score)}</span>`
+        : "";
+      h += `<div class="mline"><div class="mhead"><span class="ttl">Biến #${i + 1} (${esc(cv.branchVn)})</span>${st}</div>
+        <div class="mchips">${cv.vn.map((x, j) => `<button type="button" class="mvlink ${sideCls(cv.fen, j)}" data-src="custom" data-l="${i}" data-i="${j}">${esc(x)}</button>`).join(" ")}</div></div>`;
+    });
+    h += `</div>`;
   }
   h += `<div class="row-btns"><button class="btn" id="pracNext" type="button">${r ? "Thế tiếp theo" : "Đổi thế khác"}</button>
     ${r ? `<button class="btn" id="pracGame" type="button">Xem ván gốc</button>` : ""}
@@ -672,6 +769,7 @@ async function practiceToGame() {
 /* ------------------------------------------------------------ render */
 function render() {
   document.body.classList.toggle("practicing", !!prac);
+  $("bTop3").setAttribute("aria-pressed", top3On);
   if (prac) return renderPractice();
   if (!game) return;
   const N = game.moves.length;
@@ -983,11 +1081,12 @@ $("detail").onclick = e => {
   if (e.target.id === "pracNext") return startPractice();
   if (e.target.id === "pracGame") return practiceToGame();
   if (e.target.id === "pracReset") return resetPracticeTally();
+  if (e.target.id === "pracClearVars") { if (prac) { prac.custom = []; if (vari && vari.src === "custom") { vari = null; prac.sel = null; } render(); } return; }
   if (e.target.id === "pracExit") { prac = null; vari = null; flipped = false; if (game) openGame(game.key); return; }
   const b = e.target.closest(".mvlink"); if (b) openVar(b.dataset.src, b.dataset.l, b.dataset.i);
 };
 $("varbar").onclick = e => {
-  if (e.target.id === "varExit") { vari = null; render(); return; }
+  if (e.target.id === "varExit") { if (prac) prac.sel = null; vari = null; render(); return; }
   const b = e.target.closest("[data-vi]"); if (b) stepVar(+b.dataset.vi);
 };
 $("moves").onclick = e => { const b = e.target.closest(".mv"); if (b) { vari = null; ply = +b.dataset.ply; render(); } };
@@ -1001,7 +1100,7 @@ document.addEventListener("keydown", e => {
   if (vari) {
     if (e.key === "ArrowLeft") stepVar(vari.idx - 1); else if (e.key === "ArrowRight") stepVar(vari.idx + 1);
     else if (e.key === "Home") stepVar(0); else if (e.key === "End") stepVar(vari.moves.length);
-    else if (e.key === "Escape") { vari = null; render(); } else if (e.key === "f") { flipped = !flipped; render(); } else return;
+    else if (e.key === "Escape") { if (prac) prac.sel = null; vari = null; render(); } else if (e.key === "f") { flipped = !flipped; render(); } else return;
     e.preventDefault(); return;
   }
   if (e.key === "ArrowLeft") { ply--; render(); } else if (e.key === "ArrowRight") { ply++; render(); }
