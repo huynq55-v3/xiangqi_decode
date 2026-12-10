@@ -12,7 +12,7 @@ const redScore = (fen, l) => {
   return l.mate != null ? { mate: s * l.mate } : { cp: s * l.cp };
 };
 
-export async function moveTree(engine, fen, played, depth, opt = {}) {
+export async function moveTree(engine, fen, played, depth, opt = {}, master = null) {
   const lines = [];  // clickable paths from the start position: {fen, moves, vn}
   const reg = moves => { lines.push({ fen, moves, vn: vnLine(fen, moves, moves.length) }); return lines.length - 1; };
   const top2 = async f => (new Board(f).legalMoves().length ? (await engine.analyse(f, depth, 2, opt)).slice(0, 2) : []);
@@ -33,5 +33,11 @@ export async function moveTree(engine, fen, played, depth, opt = {}) {
   const res = { tree: true, pyramid: true, fen, played, best, lines };
   res.playedTree = await grow(fen, [], played, played === best ? redScore(fen, root[0]) : null, 1);
   if (best && best !== played) res.bestTree = await grow(fen, [], best, redScore(fen, root[0]), 1);
+  // practice: the move the master actually played in the game
+  if (master) {
+    res.master = master;
+    if (master !== played && master !== best)
+      res.masterTree = await grow(fen, [], master, root[1] && root[1].move === master ? redScore(fen, root[1]) : null, 1);
+  }
   return res;
 }

@@ -583,7 +583,7 @@ async function scorePractice(move) {
 async function explainPractice() {
   const P = prac;
   P.ex = { loading: true }; render();
-  try { P.ex = await treeFor(P.fen, P.user, Math.max(12, +$("depth").value)); }
+  try { P.ex = await treeFor(P.fen, P.user, Math.max(12, +$("depth").value), P.master); }
   catch (e) { P.ex = { error: "Không tính được: " + e.message }; }
   if (prac === P) render();
 }
@@ -790,7 +790,9 @@ function treeHtml(ex) {
       <div class="phd" style="grid-column:3">Nước 3</div><div class="phd" style="grid-column:4">Nước 4</div>${h}</div></div>`;
   };
   return `<p class="hint">Mỗi nút tách 2 nước tốt nhất của máy. Điểm theo phía Đỏ (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm một nước để xem cả biến đến đó.</p>` +
-    pyramid("Nước đã đi", ex.playedTree) + (ex.bestTree ? pyramid("Máy đi", ex.bestTree) : `<p class="hint">Máy cũng chọn nước này.</p>`);
+    pyramid(ex.master ? "Nước của bạn" : "Nước đã đi", ex.playedTree) + (ex.bestTree ? pyramid("Máy đi", ex.bestTree) : `<p class="hint">Máy cũng chọn nước này.</p>`) +
+    (!ex.master ? "" : ex.masterTree ? pyramid("Kỳ thủ đã đi", ex.masterTree)
+      : `<p class="hint">Kỳ thủ cũng đi ${ex.master === ex.played ? "đúng nước của bạn" : "đúng nước máy chọn"}.</p>`);
 }
 function explainHtml(ex) {
   if (ex.loading) return `<p class="hint">Pikafish đang tính các biến…</p>`;
@@ -810,12 +812,12 @@ async function explainMove() {
   if (game && explainKey() === k) renderDetail();
 }
 const TREE_VERSION = 3;
-async function treeFor(fen, move, d) {
-  const ck = `tree${TREE_VERSION}:${fen}|${move}|${d}`;
+async function treeFor(fen, move, d, master = null) {
+  const ck = `tree${TREE_VERSION}:${fen}|${move}|${d}|${master || ""}`;
   let res = await kv.get(ck);
   if (!res) {
     await engineReady();
-    res = await moveTree(engine, fen, move, d, { priority: true, threads: analysisThreads });
+    res = await moveTree(engine, fen, move, d, { priority: true, threads: analysisThreads }, master);
     kv.set(ck, res);
   }
   return res;
