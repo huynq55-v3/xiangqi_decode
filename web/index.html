@@ -251,7 +251,7 @@ main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); ga
 import { Engine, browserTransport } from "./js/engine.js";
 import { Board } from "./js/board.js";
 import { positionSummary, classify, round, vnLine, expected } from "./js/analysis.js";
-import { Explainer } from "./js/explain.js";
+import { Explainer, EXPLAIN_VERSION } from "./js/explain.js";
 import { search, getGame, importGame } from "./js/db.js";
 import { kv } from "./js/store.js";
 const CLS = {
@@ -593,7 +593,7 @@ async function explainMove() {
   const k = explainKey(), g = game, i = ply - 1, d = +$("depth").value;
   explainCache[k] = { loading: true }; renderDetail();
   try {
-    const fen = g.fens[i], move = g.moves[i], ck = `explain3:${fen}|${move}|${d}`;
+    const fen = g.fens[i], move = g.moves[i], ck = `explain${EXPLAIN_VERSION}:${fen}|${move}|${d}`;
     let res = await kv.get(ck);
     if (!res) {
       await engineReady();

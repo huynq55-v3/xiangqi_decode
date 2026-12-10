@@ -14,6 +14,10 @@ import { VALUE, expected, vnLine, vnNotation, round } from "./analysis.js";
 const NAME = { K: "Tướng", A: "Sĩ", B: "Tượng", N: "Mã", R: "Xe", C: "Pháo", P: "Tốt" };
 const SIDE = red => (red ? "Đỏ" : "Đen");
 
+// bump when the explanation output changes: saved explanations are keyed by it, so results written by an
+// older (browser-cached) copy of this file are never shown by a newer one
+export const EXPLAIN_VERSION = 4;
+
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
 export const CF_DROP = 0.07;      // counterfactual eval change that makes a predicate "important"

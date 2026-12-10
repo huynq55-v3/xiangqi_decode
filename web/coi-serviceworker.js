@@ -1,4 +1,4 @@
-/*! coi-serviceworker v0.1.7 - Guido Zuidhof and contributors, licensed under MIT */
+/*! coi-serviceworker v0.1.7 - Guido Zuidhof and contributors, licensed under MIT (revalidation tweak for xiangqi_decode) */
 let coepCredentialless = false;
 if (typeof window === 'undefined') {
     self.addEventListener("install", () => self.skipWaiting());
@@ -27,11 +27,17 @@ if (typeof window === 'undefined') {
             return;
         }
 
-        const request = (coepCredentialless && r.mode === "no-cors")
+        let request = (coepCredentialless && r.mode === "no-cors")
             ? new Request(r, {
                 credentials: "omit",
             })
             : r;
+        // xiangqi_decode: always revalidate our own scripts and pages, so an update never runs half old, half new
+        const url = new URL(r.url);
+        if (url.origin === self.location.origin && r.mode !== "navigate" && /\.(js|html|json)$/.test(url.pathname)
+            && !url.pathname.includes("/data/") && !url.pathname.includes("/net/")) {
+            request = new Request(request, { cache: "no-cache" });
+        }
         event.respondWith(
             fetch(request)
                 .then((response) => {
