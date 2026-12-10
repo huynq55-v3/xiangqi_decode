@@ -116,6 +116,14 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
 @media (max-width: 1240px) { body.practicing main { grid-template-columns: minmax(0, 580px) minmax(0, 1fr); } }
 @media (max-width: 1000px) { body.practicing main { grid-template-columns: minmax(0, 1fr); } }
 .board.pickable svg { cursor: pointer; }
+.tline { display: flex; flex-direction: column; gap: 6px; padding: 8px 0; border-top: 1px dashed var(--line); }
+.thead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.thead .ttl { font-weight: 700; margin-right: 4px; }
+.tnode { display: flex; flex-direction: column; gap: 3px; padding-left: 12px; border-left: 2px solid var(--line); }
+.tlab { color: var(--muted); font-size: 12px; }
+.talt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.talt b { color: var(--muted); font-weight: 600; }
+.tsc { font: 700 12.5px var(--font-num); margin-left: 4px; }
 .prac .task { font-size: 16px; font-weight: 700; margin: 2px 0 4px; }
 .prac .score { display: flex; align-items: baseline; gap: 10px; margin: 10px 0 4px; }
 .prac .score .pts { font: 700 34px/1 var(--font-num); }
@@ -296,7 +304,7 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
 import { Engine, browserTransport } from "./js/engine.js";
 import { Board } from "./js/board.js";
 import { positionSummary, classify, round, vnLine, expected, moveAccuracy } from "./js/analysis.js";
-import { Explainer, EXPLAIN_VERSION } from "./js/explain.js";
+import { moveTree } from "./js/tree.js";
 import { search, randomGame, getGame, importGame } from "./js/db.js";
 import { kv } from "./js/store.js";
 const CLS = {
@@ -575,12 +583,10 @@ async function scorePractice(move) {
   if (prac === P) render();
 }
 async function explainPractice() {
-  const P = prac, r = P.res, u = r.user;
+  const P = prac;
   P.ex = { loading: true }; render();
-  try {
-    const ref = u.line ? { best_line: r.top, best_e: r.eBest, played_e: round(u.eAfter, 4), punish_line: u.line } : null;
-    P.ex = await new Explainer(engine, EXPLAIN_DEPTH).explain(P.fen, u.move, r.top.move, u.cls, ref);
-  } catch (e) { P.ex = { error: "Không giải thích được: " + e.message }; }
+  try { P.ex = await treeFor(P.fen, P.user, Math.max(12, +$("depth").value)); }
+  catch (e) { P.ex = { error: "Không tính được: " + e.message }; }
   if (prac === P) render();
 }
 function practiceClick(ev) {
@@ -636,8 +642,8 @@ function renderPractice() {
         <tr><td>Kỳ thủ đã đi</td><td><b class="num">${esc(ms.vn)}</b> <span style="color:${CLS[ms.cls].color}">${CLS[ms.cls].sym}</span></td><td class="n">${ms.pts} điểm</td></tr>
       </table>
       <div class="sub">Bấm vào nước để xem trên bàn cờ. Biến của máy: ${linkify(r.best_vn, "pr", 0)}</div>`;
-    if (!["best", "excellent"].includes(u.cls)) {
-      h += `<div class="explain" id="explain">${P.ex ? explainHtml(P.ex) : `<button class="btn" id="pracExplain" type="button">Vì sao ${esc(u.vn)} chưa tốt?</button>`}</div>`;
+    {
+      h += `<div class="explain" id="explain">${P.ex ? explainHtml(P.ex) : `<button class="btn" id="pracExplain" type="button">Xem các biến</button>`}</div>`;
     }
   }
   h += `<div class="row-btns"><button class="btn" id="pracNext" type="button">${r ? "Thế tiếp theo" : "Đổi thế khác"}</button>
@@ -757,7 +763,7 @@ function renderDetail() {
   if (ply > 0) {
     const ex = explainCache[explainKey()];
     h += `<div class="explain" id="explain">${ex ? explainHtml(ex)
-      : `<button class="btn" id="explainBtn" type="button">Giải thích nước này</button>`}</div>`;
+      : `<button class="btn" id="explainBtn" type="button">Xem các biến</button>`}</div>`;
   }
   $("detail").innerHTML = h;
   if (vari) $("detail").querySelectorAll(`.mvlink[data-src="${vari.src}"][data-l="${vari.l}"]`).forEach(b => {
@@ -767,41 +773,51 @@ function renderDetail() {
 
 const explainCache = {};
 const explainKey = () => `${game.key}|${ply}|${$("depth").value}`;
+const redFmt = sc => !sc ? "" : sc.mate != null ? (sc.mate > 0 ? "M" + sc.mate : "−M" + -sc.mate) : (Math.abs(sc.cp) < 5 ? "" : sc.cp > 0 ? "+" : "−") + (Math.abs(sc.cp) / 100).toFixed(1);
+const redGood = sc => sc && (sc.mate != null ? sc.mate > 0 : sc.cp >= 0);
+function treeHtml(ex) {
+  const chips = (lid, cls = "") => { const ln = ex.lines[lid];
+    return ln.vn.map((x, i) => `<button type="button" class="mvlink ${sideCls(ln.fen, i)}${cls}" data-src="ex" data-l="${lid}" data-i="${i}">${esc(x)}</button>`).join(" "); };
+  const sc = s => s ? `<span class="tsc" style="color:${redGood(s) ? "var(--piece-red)" : "var(--ink)"}">${redFmt(s)}</span>` : "";
+  const block = (title, L) => {
+    const main = ex.lines[L.lid];
+    let h = `<div class="tline"><div class="thead"><span class="ttl">${title}</span> ${chips(L.lid)} ${sc(L.score)}</div>`;
+    for (const n of L.nodes) {
+      const lab = n.afterIdx < 0 ? "Thế đầu" : `Sau ${esc(main.vn[n.afterIdx])}`;
+      h += `<div class="tnode"><span class="tlab">${lab}</span>${n.alts.map((a, i) => `<span class="talt"><b>${"①②"[i]}</b> ${chips(a.lid)} ${sc(a.score)}</span>`).join("")}</div>`;
+    }
+    return h + `</div>`;
+  };
+  return `<p class="hint">Điểm tính theo phía Đỏ (+ là Đỏ ưu, 1.0 ≈ một con Tốt). Bấm vào nước để xem trên bàn cờ.</p>` +
+    block("Nước đã đi", ex.playedLine) + (ex.bestLine ? block("Máy đi", ex.bestLine) : `<p class="hint">Máy cũng chọn nước này.</p>`);
+}
 function explainHtml(ex) {
-  if (ex.loading) return `<p class="hint">Pikafish đang dựng lập luận cho nước này…</p>`;
+  if (ex.loading) return `<p class="hint">Pikafish đang tính các biến…</p>`;
   if (ex.error) return `<p class="err">${esc(ex.error)}</p>`;
+  if (ex.tree) return treeHtml(ex);
   const preds = (ex.leaf && ex.leaf.preds || []).map(p => `<li>${esc(p.text)}${p.cf_drop != null ? ` <span class="num">(phản chứng: ${Math.round(p.cf_drop * 100)}%)</span>` : ""}</li>`).join("");
   const tok = t => esc(t).replace(/⟦(\d+)\|(\d+)\|([^⟧]+)⟧/g,
     (_, l, i, x) => `<button type="button" class="mvlink ${sideCls(ex.lines && ex.lines[+l] && ex.lines[+l].fen, +i)}" data-src="ex" data-l="${l}" data-i="${i}">${x}</button>`);
   return `<p class="hint">Bấm vào một nước để xem trên bàn cờ.</p>` + ex.text.map(t => `<p>${tok(t)}</p>`).join("") +
     `<details><summary>Các sự kiện trên bàn cờ ở cuối diễn biến chính</summary><ul>${preds || "<li>Không có gì đặc biệt</li>"}</ul></details>`;
 }
-const EXPLAIN_DEPTH = 16;  // single-threaded search depth for explanations
 async function explainMove() {
-  const k = explainKey(), g = game, i = ply - 1, d = +$("depth").value;
+  const k = explainKey(), g = game, i = ply - 1, d = Math.max(12, +$("depth").value);
   explainCache[k] = { loading: true }; renderDetail();
-  try {
-    const fen = g.fens[i], move = g.moves[i], ck = `explain${EXPLAIN_VERSION}:${fen}|${move}|${d}`;
-    let res = await kv.get(ck);
-    if (!res) {
-      await engineReady();
-      // the game analysis is the reference: same best move, class and numbers as shown on the page
-      const job = jobs.get(`${g.key}|${d}`), pos = job ? job.positions : [];
-      let best = null, cls = null, ref = null;
-      if (pos[i] && pos[i].lines.length) {
-        best = pos[i].lines[0].move;
-        if (pos[i + 1]) {
-          cls = classify(g, pos)[0][i]?.cls || null;
-          if (pos[i + 1].lines.length)
-            ref = { best_line: pos[i].lines[0], best_e: pos[i].e, played_e: round(1 - pos[i + 1].e, 4), punish_line: pos[i + 1].lines[0] };
-        }
-      }
-      res = await new Explainer(engine, EXPLAIN_DEPTH).explain(fen, move, best, cls, ref);
-      kv.set(ck, res);
-    }
-    explainCache[k] = res;
-  } catch (e) { explainCache[k] = { error: "Không giải thích được: " + e.message }; }
+  try { explainCache[k] = await treeFor(g.fens[i], g.moves[i], d); }
+  catch (e) { explainCache[k] = { error: "Không tính được: " + e.message }; }
   if (game && explainKey() === k) renderDetail();
+}
+const TREE_VERSION = 2;
+async function treeFor(fen, move, d) {
+  const ck = `tree${TREE_VERSION}:${fen}|${move}|${d}`;
+  let res = await kv.get(ck);
+  if (!res) {
+    await engineReady();
+    res = await moveTree(engine, fen, move, d, { priority: true, threads: analysisThreads });
+    kv.set(ck, res);
+  }
+  return res;
 }
 
 function renderMoves() {
