@@ -16,7 +16,7 @@ const SIDE = red => (red ? "Đỏ" : "Đen");
 
 // bump when the explanation output changes: saved explanations are keyed by it, so results written by an
 // older (browser-cached) copy of this file are never shown by a newer one
-export const EXPLAIN_VERSION = 7;
+export const EXPLAIN_VERSION = 8;
 
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
@@ -218,7 +218,10 @@ export class Explainer {
     if (newPins.length) facts.push("ghim " + newPins.map(s => label(a, s)).join(", "));
     const blocked = pieces(a, !red).filter(s => up(a.sq[s]) === "N" && b.sq[s] === a.sq[s] && nMoves(a, s) < nMoves(b, s) && nMoves(a, s) <= 1).map(s => label(a, s));
     if (blocked.length) facts.push("cản chân " + blocked.join(", "));
-    if (hangingValue(a, t) >= 2 && !a.inCheck(!red)) facts.push(`để ${NAME[up(a.sq[t])]} ở chỗ có thể bị bắt`);
+    if (hangingValue(a, t) >= 2 && !a.inCheck(!red)) {
+      const att = capturers(a, t, !red).reduce((m, s) => (VALUE[up(a.sq[s])] < VALUE[up(a.sq[m])] ? s : m));
+      facts.push(`để ${label(a, t)} của ${SIDE(red)} ở chỗ ${label(a, att)} của ${SIDE(!red)} ăn được`);
+    }
     return facts;
   }
 
@@ -401,7 +404,7 @@ export class Explainer {
       if (!found) found = [d, guards];
     }
     const [d, guards] = found;
-    return { defender: label(x, d), d_sq: d, guards: guards.map(s => label(x, s)), guard_sqs: guards,
+    return { defender: label(x, d), capturer: label(x, pt), d_sq: d, guards: guards.map(s => label(x, s)), guard_sqs: guards,
              taken: label(a, pt), recapture_vn: this.seq(fenAfter, [pm, sqName(d) + sqName(pt)], 2)[1] };
   }
 
@@ -602,14 +605,15 @@ function renderVerdict(r, v, me, opp) {
 
   const p = v.punish;
   let th = p.threat, lead;
-  if (p.facts.length) { s = `Sau ${r.vn}, ${opp} đáp ngay ${p.vn}: ${join(p.facts)}`; lead = ", đồng thời dọa"; }
+  const pfacts = p.facts.filter(x => !(p.overload && x.startsWith("để ")));  // the overload says it better
+  if (pfacts.length) { s = `Sau ${r.vn}, ${opp} đáp ngay ${p.vn}: ${join(pfacts)}`; lead = ", đồng thời dọa"; }
   else { s = `Sau ${r.vn}, ${opp} đáp ${p.vn}`; lead = ", dọa"; }
   const st = (th && th.steps) || [];
   if (st.length === 1 && st[0].takes && p.facts.join(" ").includes(`tấn công ${st[0].takes}`)) th = null;  // already said
   if (th && th.text) s += `${lead} ${threatPhrase(th, after1(th.text, opp))}`;
   s += ".";
   const ov = p.overload;
-  if (ov) s += ` ${me} không ăn lại được: ${ov.defender} vừa phải giữ ${ov.taken} vừa phải giữ ${join(ov.guards)}, nếu ăn lại bằng ${ov.recapture_vn} thì ${join(ov.guards)} mất chỗ dựa.`;
+  if (ov) s += ` ${me} không ăn lại được ${ov.capturer} của ${opp}: ${ov.defender} còn phải giữ ${join(ov.guards)}, nếu ăn lại bằng ${ov.recapture_vn} thì ${join(ov.guards)} của ${me} mất chỗ dựa.`;
   if (p.why_not) s += " " + whyNotText(p.why_not, opp, me, p.vn);
   if (v.retreat) s += ` Cách đáp tốt nhất của ${me} lại là lui quân về (${v.retreat.vn}): ${r.vn} chỉ làm mất thời gian, ${opp} được đi thêm ${p.vn} miễn phí.`;
   const al = v.allowed;
@@ -649,8 +653,7 @@ export function render(r) {
   }
   const offers = r.offers || [];
   if (offers.length && s) {
-    const kind = offers[0].piece.split(" ")[0];
-    s = s.replace(`, để ${kind} ở chỗ có thể bị bắt`, "").replace(`: để ${kind} ở chỗ có thể bị bắt`, "");
+    s = s.replace(new RegExp(`(, |: | và )để ${offers[0].piece} của \\S+ ở chỗ .*? ăn được`), "");
   }
   if (s) paras.push(s);
   for (const off of offers) {
