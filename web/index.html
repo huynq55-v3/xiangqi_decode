@@ -71,6 +71,8 @@ header.top { display: flex; align-items: center; gap: 12px; max-width: 1240px; m
 header.top h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: .01em; display: flex; align-items: center; gap: 10px; }
 .seal { width: 28px; height: 28px; border-radius: 6px; background: var(--lacquer); color: #fff; display: grid; place-items: center;
   font-family: var(--font-piece); font-size: 17px; font-weight: 700; }
+header.top .btn { flex-shrink: 0; }
+@media (max-width: 560px) { #randomTop .lbl { display: none; } header.top { flex-wrap: nowrap; gap: 8px; } header.top h1 { font-size: 17px; white-space: nowrap; } }
 .game-title { color: var(--muted); min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .btn { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; padding: 7px 12px; font-weight: 500; }
 .btn:hover { border-color: var(--muted); }
@@ -185,6 +187,7 @@ main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); ga
 <header class="top">
   <h1><span class="seal">帥</span>Giải Mã Cờ Tướng</h1>
   <span class="game-title" id="gameTitle">Đang tải…</span>
+  <button class="btn" id="randomTop" type="button" title="Mở một ván cao thủ bất kỳ"><span aria-hidden="true">🎲</span><span class="lbl"> Ván ngẫu nhiên</span></button>
   <button class="btn" id="openLib" type="button">Kho ván</button>
 </header>
 
@@ -234,7 +237,10 @@ main { display: grid; grid-template-columns: minmax(0, 600px) minmax(0, 1fr); ga
     <button class="btn" role="tab" id="tabImport" aria-selected="false" type="button">Nhập ván</button>
   </div>
   <div id="paneDb" style="display:flex;flex-direction:column;min-height:0;flex:1">
-    <input class="search" id="q" type="search" placeholder="Tìm kỳ thủ, giải đấu, năm…" autocomplete="off">
+    <div style="display:flex;gap:8px">
+      <input class="search" id="q" type="search" placeholder="Tìm kỳ thủ, giải đấu, năm…" autocomplete="off" style="flex:1;min-width:0">
+      <button class="btn" id="randomLib" type="button" title="Một ván bất kỳ trong kết quả tìm">🎲 Ngẫu nhiên</button>
+    </div>
     <div class="total" id="total"></div>
     <div class="glist" id="glist"></div>
   </div>
@@ -252,7 +258,7 @@ import { Engine, browserTransport } from "./js/engine.js";
 import { Board } from "./js/board.js";
 import { positionSummary, classify, round, vnLine, expected } from "./js/analysis.js";
 import { Explainer, EXPLAIN_VERSION } from "./js/explain.js";
-import { search, getGame, importGame } from "./js/db.js";
+import { search, randomGame, getGame, importGame } from "./js/db.js";
 import { kv } from "./js/store.js";
 const CLS = {
   brilliant:  { vn: "Nước đi tuyệt diệu",   sym: "!!", color: "var(--c-brilliant)" },
@@ -785,6 +791,14 @@ document.addEventListener("keydown", e => {
   e.preventDefault();
 });
 $("openLib").onclick = () => setDrawer(true);
+async function openRandom(q) {
+  const k = await randomGame(q);
+  if (!k) return;
+  setDrawer(false);
+  openGame(k);
+}
+$("randomTop").onclick = () => openRandom("");
+$("randomLib").onclick = () => openRandom($("q").value);
 $("closeLib").onclick = () => setDrawer(false);
 $("scrim").onclick = () => setDrawer(false);
 $("glist").onclick = e => {

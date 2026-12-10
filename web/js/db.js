@@ -31,6 +31,17 @@ export async function search(q, offset = 0, limit = 50) {
            user: offset === 0 ? await userGames() : [] };
 }
 
+// A random master game (matching q when given), skipping very short games
+export async function randomGame(q = "") {
+  const ix = await loadIndex();
+  const words = fold(q).split(/\s+/).filter(Boolean), pl = ix.players.map(fold), ev = ix.events.map(fold);
+  const ok = g => words.every(w => pl[g[3]].includes(w) || pl[g[4]].includes(w) || ev[g[2]].includes(w) || g[1].includes(w));
+  let rows = words.length ? ix.games.filter(ok) : ix.games;
+  const long = rows.filter(g => g[6] >= 40);
+  if (long.length) rows = long;
+  return rows.length ? String(rows[Math.floor(Math.random() * rows.length)][0]) : null;
+}
+
 const shards = new Map();
 export async function getGame(key) {
   if (key.startsWith("u")) return kv.get("user:" + key);
