@@ -1,5 +1,5 @@
-// Move tree: instead of prose, the played line and the engine's line (4 plies each), and at every node of
-// those lines the engine's two best moves there, each with a 4-ply continuation.
+// Move pyramid: a binary tree lying on its side. Column 1 = the first move (the one played, or the engine's),
+// then at every node the engine's two best moves (MultiPV 2), down to 4 plies: 1, 2, 4, 8 moves per column.
 import { Board, uciToFt } from "./board.js";
 import { vnLine } from "./analysis.js";
 
@@ -13,41 +13,25 @@ const redScore = (fen, l) => {
 };
 
 export async function moveTree(engine, fen, played, depth, opt = {}) {
-  const lines = [];  // clickable lines: {fen, moves, vn}
-  const reg = (f, moves) => {
-    const vn = vnLine(f, moves, moves.length);
-    lines.push({ fen: f, moves: moves.slice(0, vn.length), vn });
-    return lines.length - 1;
-  };
+  const lines = [];  // clickable paths from the start position: {fen, moves, vn}
+  const reg = moves => { lines.push({ fen, moves, vn: vnLine(fen, moves, moves.length) }); return lines.length - 1; };
   const top2 = async f => (new Board(f).legalMoves().length ? (await engine.analyse(f, depth, 2, opt)).slice(0, 2) : []);
-  const root = await top2(fen);
-  // one main line: its first move, then the engine's best at each node. Nodes are the positions before moves
-  // 2..4 (and the start, for the engine's line); the ① variation of a node is the main line itself from there,
-  // so the tree never shows two different "best" continuations for one position.
-  async function line(first, withRoot) {
-    const raw = withRoot ? [{ fen, alts: root, at: 0 }] : [];
-    const moves = [first];
-    let f = after(fen, first), score = null;
-    for (let k = 1; k < PLIES; k++) {
-      const alts = await top2(f);
-      if (k === 1) score = alts.length ? redScore(f, alts[0]) : null;
-      if (!alts.length) break;
-      raw.push({ fen: f, alts, at: k });
-      moves.push(alts[0].move);
-      f = after(f, alts[0].move);
+
+  // node = {lid, score (position after its move, Red's side), children}
+  async function grow(f, path, move, score, level) {
+    const moves = [...path, move], node = { lid: reg(moves), score, children: [] };
+    if (level < PLIES) {
+      const f2 = after(f, move);
+      for (const l of await top2(f2)) node.children.push(await grow(f2, moves, l.move, redScore(f2, l), level + 1));
+      if (!node.score && node.children.length) node.score = node.children[0].score;
     }
-    const last = raw[raw.length - 1];
-    const full = last && last.at === moves.length - 1 ? [...moves, ...last.alts[0].pv.slice(1)] : moves;
-    const nodes = raw.map(n => ({
-      afterIdx: n.at - 1,
-      alts: n.alts.map((l, i) => ({ lid: reg(n.fen, i === 0 ? full.slice(n.at, n.at + PLIES) : l.pv.slice(0, PLIES)), score: redScore(n.fen, l) })),
-    }));
-    return { lid: reg(fen, moves), nodes, score };
+    return node;
   }
 
+  const root = await top2(fen);
   const best = root.length ? root[0].move : null;
-  const res = { tree: true, fen, played, best, lines };
-  res.playedLine = await line(played, false);
-  if (best && best !== played) res.bestLine = await line(best, true);
+  const res = { tree: true, pyramid: true, fen, played, best, lines };
+  res.playedTree = await grow(fen, [], played, played === best ? redScore(fen, root[0]) : null, 1);
+  if (best && best !== played) res.bestTree = await grow(fen, [], best, redScore(fen, root[0]), 1);
   return res;
 }
