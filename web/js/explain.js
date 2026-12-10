@@ -16,7 +16,7 @@ const SIDE = red => (red ? "Đỏ" : "Đen");
 
 // bump when the explanation output changes: saved explanations are keyed by it, so results written by an
 // older (browser-cached) copy of this file are never shown by a newer one
-export const EXPLAIN_VERSION = 8;
+export const EXPLAIN_VERSION = 9;
 
 export const FORCED_GAP = 0.15;   // replies this much worse than the best one count as bad
 export const THREAT_GAIN = 0.12;  // null-move gain that counts as a threat
@@ -559,6 +559,8 @@ export class Explainer {
 // ---------------------------------------------------------------- Vietnamese text
 const after1 = (s, who) => (s.startsWith(who + " ") ? s.slice(who.length + 1) : s);
 
+const tokText = t => t.replace(/⟦\d+\|\d+\|([^⟧]+)⟧/g, "$1");
+
 export function join(xs) {
   xs = xs.filter(Boolean);
   if (xs.length <= 1) return xs.join("");
@@ -625,11 +627,14 @@ function renderVerdict(r, v, me, opp) {
   } else if (v.allowed_gap != null && v.allowed_gap < THREAT_GAIN && m) {
     s += ` Thế cờ vốn đã khó; ăn ${m.piece} là cách giữ trận, ${r.vn} bỏ lỡ cơ hội đó.`;
   }
-  const line = p.line_vn.slice(0, 8).join(" ");
-  if (p.outcome) s += ` Diễn biến ${line}: ${p.outcome}.`;
-  else if (p.leaf && p.leaf.length) s += ` Diễn biến ${line}; khi đó ${join(p.leaf)}.`;
-  else if (p.sacrifice) s += ` Diễn biến ${line}: ${opp} sẵn sàng trả lại ${p.sacrifice} để giữ thế công, vẫn khoảng ${pct(p.e)}% cơ hội.`;
-  else s += ` Diễn biến: ${line}, ${opp} khoảng ${pct(p.e)}% cơ hội.`;
+  // the reply itself was just named: the line goes on from the move after it
+  let lv = p.line_vn.slice(0, 8);
+  if (lv.length && tokText(lv[0]) === tokText(p.vn)) lv = lv.slice(1);
+  const line = lv.join(" ");
+  if (p.outcome) s += ` Tiếp theo ${line}: ${p.outcome}.`;
+  else if (p.leaf && p.leaf.length) s += ` Tiếp theo ${line}; khi đó ${join(p.leaf)}.`;
+  else if (p.sacrifice) s += ` Tiếp theo ${line}: ${opp} sẵn sàng trả lại ${p.sacrifice} để giữ thế công, vẫn khoảng ${pct(p.e)}% cơ hội.`;
+  else s += ` Tiếp theo: ${line}, ${opp} khoảng ${pct(p.e)}% cơ hội.`;
   paras.push(s);
 
   const bt = v.better;

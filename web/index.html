@@ -170,8 +170,11 @@ body.practicing main { grid-template-columns: minmax(280px, 1fr) minmax(0, 580px
   background: var(--paper-2, rgba(127,127,127,.12)); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px;
   margin: 1px 0; cursor: pointer; line-height: 1.5; }
 .mvlink:hover { border-color: var(--lacquer); }
-.mvlink.on { background: var(--lacquer); border-color: var(--lacquer); color: #fff; }
-.mvlink.seen { border-color: var(--lacquer); }
+/* move chips coloured like the pieces: Red's moves red, Black's moves black */
+.mvlink.mv-r { background: var(--piece-red); border-color: var(--piece-red); color: #fff; }
+.mvlink.mv-b { background: var(--piece-black); border-color: var(--piece-black); color: #fff; }
+.mvlink.seen { opacity: .55; }
+.mvlink.on { opacity: 1; box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--c-good); }
 .varbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 8px; padding: 6px 8px;
   border: 1px solid var(--lacquer); border-radius: 8px; font-size: 13px; }
 .varbar .lbl { color: var(--lacquer); font-weight: 600; margin-right: 4px; }
@@ -433,7 +436,10 @@ function lineOf(src, l) {
   if (src === "eng") { const p = pos(ply); return p && p.lines[0] && { fen: game.fens[ply], moves: p.lines[0].pv, vn: p.lines[0].vn }; }
   if (src === "best") { const p = pos(ply - 1); return p && p.lines[0] && { fen: game.fens[ply - 1], moves: p.lines[0].pv, vn: p.lines[0].vn }; }
 }
-const linkify = (vn, src, l) => vn.map((x, i) => `<button type="button" class="mvlink" data-src="${src}" data-l="${l}" data-i="${i}">${esc(x)}</button>`).join(" ");
+// "mv-r" / "mv-b": who plays the i-th move of a line starting at fen
+const sideCls = (fen, i) => (fen && ((fen.split(" ")[1] !== "b") === (i % 2 === 0)) ? "mv-r" : "mv-b");
+const linkify = (vn, src, l) => { const ln = lineOf(src, l), f = ln && ln.fen;
+  return vn.map((x, i) => `<button type="button" class="mvlink ${sideCls(f, +i)}" data-src="${src}" data-l="${l}" data-i="${i}">${esc(x)}</button>`).join(" "); };
 function openVar(src, l, i) {
   const line = lineOf(src, l);
   if (!line) return;
@@ -448,7 +454,7 @@ function renderVar() {
   const names = vari.vn || moves.map(m => m);
   bar.hidden = false;
   bar.innerHTML = `<span class="lbl">Đang xem biến</span><span class="seq">${names.slice(0, moves.length).map((x, i) =>
-      `<button type="button" class="mvlink${i === idx - 1 ? " on" : i < idx ? " seen" : ""}" data-vi="${i + 1}">${esc(x)}</button>`).join("")}</span>
+      `<button type="button" class="mvlink ${sideCls(vari.fen, i)}${i === idx - 1 ? " on" : i < idx ? " seen" : ""}" data-vi="${i + 1}">${esc(x)}</button>`).join("")}</span>
     <span class="ctl"><button class="btn" type="button" data-vi="${idx - 1}" aria-label="Lùi trong biến">◀</button>
     <button class="btn" type="button" data-vi="${idx + 1}" aria-label="Tiến trong biến">▶</button>
     <button class="btn" type="button" id="varExit">Quay lại ván (Esc)</button></span>`;
@@ -624,7 +630,7 @@ function renderPractice() {
     h += `<div class="score"><span class="pts" style="color:${C.color}">${u.pts}</span><span>/ 100 điểm · <b style="color:${C.color}">${C.sym} ${C.vn}</b></span></div>
       <table>
         <tr><td>Nước của bạn</td><td><b class="num">${esc(u.vn)}</b></td><td class="n">${Math.round(u.eAfter * 100)}% cơ hội</td></tr>
-        <tr><td>Máy chọn</td><td><button type="button" class="mvlink" data-src="pr" data-l="0" data-i="0">${esc(r.best_vn[0])}</button></td><td class="n">${evalOf(r.top)} · ${Math.round(r.eBest * 100)}%</td></tr>
+        <tr><td>Máy chọn</td><td><button type="button" class="mvlink ${sideCls(P.fen, 0)}" data-src="pr" data-l="0" data-i="0">${esc(r.best_vn[0])}</button></td><td class="n">${evalOf(r.top)} · ${Math.round(r.eBest * 100)}%</td></tr>
         <tr><td>Kỳ thủ đã đi</td><td><b class="num">${esc(ms.vn)}</b> <span style="color:${CLS[ms.cls].color}">${CLS[ms.cls].sym}</span></td><td class="n">${ms.pts} điểm</td></tr>
       </table>
       <div class="sub">Bấm vào nước để xem trên bàn cờ. Biến của máy: ${linkify(r.best_vn, "pr", 0)}</div>`;
@@ -764,7 +770,7 @@ function explainHtml(ex) {
   if (ex.error) return `<p class="err">${esc(ex.error)}</p>`;
   const preds = (ex.leaf && ex.leaf.preds || []).map(p => `<li>${esc(p.text)}${p.cf_drop != null ? ` <span class="num">(phản chứng: ${Math.round(p.cf_drop * 100)}%)</span>` : ""}</li>`).join("");
   const tok = t => esc(t).replace(/⟦(\d+)\|(\d+)\|([^⟧]+)⟧/g,
-    (_, l, i, x) => `<button type="button" class="mvlink" data-src="ex" data-l="${l}" data-i="${i}">${x}</button>`);
+    (_, l, i, x) => `<button type="button" class="mvlink ${sideCls(ex.lines && ex.lines[+l] && ex.lines[+l].fen, +i)}" data-src="ex" data-l="${l}" data-i="${i}">${x}</button>`);
   return `<p class="hint">Bấm vào một nước để xem trên bàn cờ.</p>` + ex.text.map(t => `<p>${tok(t)}</p>`).join("") +
     `<details><summary>Các sự kiện trên bàn cờ ở cuối diễn biến chính</summary><ul>${preds || "<li>Không có gì đặc biệt</li>"}</ul></details>`;
 }
